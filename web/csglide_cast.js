@@ -7514,9 +7514,20 @@ function buildUI(node) {
   /* ---------------------------------------------------------- Assemble film */
   let asmBusy = false;
   let asmNote = null;             /* {text, title, err} under the Render row */
+  /* The Glide Video node Assemble follows (fps, preset, container, quality,
+     banner, player). A muted (mode 2) or bypassed (mode 4) one is skipped:
+     its widgets are leftovers, and its fps would set the film's rate and the
+     length of every cut of sound (issue #48). Falls back to any Glide Video
+     only when none is active. */
+  function glideVideoNode() {
+    try {
+      const all = (app.graph?.nodes || []).filter((x) => x.type === "CSGlideVideoCS");
+      return all.find((x) => !x.mode) || all[0] || null;
+    } catch (e) { return null; }
+  }
   function glideVideoWidget(name) {
     try {
-      const n = (app.graph?.nodes || []).find((x) => x.type === "CSGlideVideoCS");
+      const n = glideVideoNode();
       const w = n && (n.widgets || []).find((x) => x.name === name);
       return w ? w.value : undefined;
     } catch (e) { return undefined; }
@@ -7538,14 +7549,14 @@ function buildUI(node) {
      server side is older than the page. */
   function glideBanner(msg) {
     try {
-      const n = (app.graph?.nodes || []).find((x) => x.type === "CSGlideVideoCS");
+      const n = glideVideoNode();
       n?._glideVideo?.assembling?.(msg);
     } catch (e) { /* the banner is decoration: never break Assemble */ }
   }
 
   function showInGlideVideo(entry) {
     try {
-      const n = (app.graph?.nodes || []).find((x) => x.type === "CSGlideVideoCS");
+      const n = glideVideoNode();
       if (!n || !entry) return false;
       const msg = { glide_video: [entry] };
       if (app.nodeOutputs) app.nodeOutputs[n.id] = msg;
@@ -7674,7 +7685,8 @@ function buildUI(node) {
       if (r.status !== 200) throw new Error(d.error || ("assemble " + r.status));
       const where = (d.subfolder ? d.subfolder + "/" : "") + d.name;
       asmNote = { text: `film \u2192 ${where} \u00b7 ${d.frames} frames \u00b7 ${fmtSecs(d.seconds)}`
-                      + (found.length ? ` \u00b7 ${found.length} newer take${found.length === 1 ? "" : "s"} used` : ""),
+                      + (found.length ? ` \u00b7 ${found.length} newer take${found.length === 1 ? "" : "s"} used` : "")
+                      + (d.fps_warning ? ` \u00b7 \u26a0 ${d.fps_warning}` : ""),
                   title: (d.segments || []).map((g) => `${g.file}: ${g.keep} of ${g.of} frames`).join("\n") };
       console.log(`[H3 Studio] Assemble film \u2192 ${where} (${d.frames} frames)`);
       showInGlideVideo(d.ui);
@@ -7701,7 +7713,7 @@ function buildUI(node) {
 
   function videoPresetName() {
     try {
-      const n = (app.graph?.nodes || []).find((x) => x.type === "CSGlideVideoCS");
+      const n = glideVideoNode();
       const w = n && (n.widgets || []).find((x) => x.name === "preset");
       return w ? String(w.value || "") : "";
     } catch (e) { return ""; }

@@ -364,6 +364,15 @@ def assemble(clips, preset, container="auto", fps=24.0, prefix="film/film",
         raise RuntimeError("Assemble: PyAV is required.")
     segs = plan(clips, log)
     fps = float(fps or segs[0]["fps"] or 24.0)
+    # The sound is cut at keep / fps per clip, so a rate that is not the
+    # clips' own stretches or squeezes every cut (issue #48: a muted Glide
+    # Video set it). Not refused - a deliberate retime is allowed - but said.
+    fps_warning = None
+    clip_rates = sorted({round(s["fps"], 3) for s in segs if s["fps"]})
+    if clip_rates and all(abs(fps - r) > 0.01 for r in clip_rates):
+        fps_warning = ("film at %g fps, clips are %s fps - check Glide Video's fps"
+                       % (fps, " / ".join("%g" % r for r in clip_rates)))
+        log("[Assemble] WARNING: " + fps_warning)
     total = sum(s["keep"] for s in segs)
     tick = _Ticker(report, segs, total)
     for s in segs:
@@ -436,7 +445,8 @@ def assemble(clips, preset, container="auto", fps=24.0, prefix="film/film",
     stream = " / ".join(v for v in (info.get("codec"), info.get("profile"),
                                     info.get("pix_fmt")) if v)
     return {"path": out_path, "name": filename, "subfolder": sub,
-            "frames": total, "seconds": total / fps,
+            "frames": total, "seconds": total / fps, "fps": fps,
+            "fps_warning": fps_warning,
             "segments": [{"file": os.path.basename(s["path"]), "keep": s["keep"],
                           "of": s["frames"]} for s in segs],
             # exactly the entry Glide Video sends after a render, so its
