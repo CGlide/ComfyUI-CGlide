@@ -255,11 +255,16 @@ def _render_path(org, ext=None):
 _RENDER_EXT = (".mkv", ".mp4", ".mov", ".webm")
 
 
-def _latest_for_clip(c):
+def _latest_for_clip(c, derope=False):
     """Every render of one project clip, newest first, found by the name
     clip_label gives it: output/<project>/<NN>_<name>_<counter>.<ext>, as
     [(origin, mtime)]. Skips preview proxies and the file recorded as the
-    clip's UPSCALE. None when nothing matches."""
+    clip's UPSCALE. None when nothing matches.
+
+    derope=True also lists the de-rope pass's renders, which go out as
+    <NN>_<name>_derope_<counter>.<ext>: wanted by the Takes list (and its
+    Delete), never by the draft lookups, which must not mistake one for a
+    draft."""
     try:
         idx = int(c.get("index") or 0)
         cnt = int(c.get("count") or 0)
@@ -279,7 +284,8 @@ def _latest_for_clip(c):
         return None
     up = c.get("up")
     skip = os.path.basename(up["name"]) if isinstance(up, dict) and isinstance(up.get("name"), str) else ""
-    pat = re.compile(r"^%s_\d+(%s)$" % (re.escape(stem), "|".join(re.escape(e) for e in _RENDER_EXT)),
+    pat = re.compile(r"^%s%s_\d+(%s)$" % (re.escape(stem), "(_derope)?" if derope else "",
+                                            "|".join(re.escape(e) for e in _RENDER_EXT)),
                      re.IGNORECASE)
     try:
         names = os.listdir(folder)
@@ -298,6 +304,9 @@ def _latest_for_clip(c):
     found.sort(reverse=True)
     sub = sub.replace("\\", "/")
     return [({"name": n, "subfolder": sub, "type": "output"}, mt) for mt, n in found]
+
+
+_DEROPE_TAKE = re.compile(r"_derope_\d+\.[^.]+$", re.IGNORECASE)
 
 
 def _latent_hw(path):
@@ -1460,7 +1469,7 @@ try:
             up_name = os.path.basename(up["name"]) if isinstance(up, dict) and isinstance(up.get("name"), str) else ""
             look = dict(c)
             look["up"] = None                  # list the upscale too, flagged
-            cands = list(_latest_for_clip(look) or [])
+            cands = list(_latest_for_clip(look, derope=True) or [])
             rec = _clean_origin(c.get("rec"))
             if rec is not None and _render_path(rec) is not None \
                     and not any(o["name"] == rec["name"] for o, _ in cands):
@@ -1479,13 +1488,15 @@ try:
                 full = _render_path(o, FULL_SIDECAR)
                 tail = _render_path(o, LATENT_SIDECAR)
                 hw = _latent_hw(full or tail) if (full or tail) else None
-                is_up = (o["name"] == up_name
+                # a de-rope pass render: <clip>_derope_<counter>, at the draft's size
+                is_der = _DEROPE_TAKE.search(o["name"]) is not None
+                is_up = not is_der and (o["name"] == up_name
                          or (hw is not None and canvas is not None and full is None
                              and hw[0] * hw[1] > canvas[0] * canvas[1]))
                 out.append({"name": o["name"], "subfolder": o["subfolder"], "type": o["type"],
                             "mtime": mt, "full": full is not None, "tail": tail is not None,
                             "w": hw[1] * 16 if hw else 0, "h": hw[0] * 16 if hw else 0,
-                            "upscale": is_up})
+                            "upscale": is_up, "derope": is_der})
             return out
 
         try:
@@ -1530,10 +1541,10 @@ try:
             look["up"] = None                       # upscales are takes too
             sub = org["subfolder"].replace("\\", "/").strip("/")
             mine = any(o["name"] == org["name"] and o["subfolder"].strip("/") == sub
-                       for o, _ in (_latest_for_clip(look) or []))
+                       for o, _ in (_latest_for_clip(look, derope=True) or []))
             if not mine:
                 return "not a take of this clip"
-            if in_use(c.get("rec")) or in_use(c.get("up")):
+            if in_use(c.get("rec")) or in_use(c.get("up")) or in_use(c.get("der")):
                 return "this take is in use - pick another one first"
             video = _render_path(org)
             if video is None:
