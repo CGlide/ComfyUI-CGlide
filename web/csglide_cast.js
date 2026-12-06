@@ -741,6 +741,13 @@ const CSS = `
 .gcast-cpal .tk button.upk.on { border-color:#FFA931; }
 .gcast-cpal .tk button.upk.on .dot { background:#FFA931; border-color:#FFA931; }
 .gcast-cpal .tk button.upk.on .lt.up { color:#FFA931; }
+/* a de-rope take (<clip>_derope): picked as the one the upscale pass starts
+   from, never as the draft. Dimmed until it is that one. */
+.gcast-cpal .tk button.derk:not(.on) { opacity:.6; }
+.gcast-cpal .tk button.derk:not(.on):hover { opacity:1; }
+.gcast-cpal .tk button.derk.on { border-color:#59d36a; }
+.gcast-cpal .tk button.derk.on .dot { background:#59d36a; border-color:#59d36a; }
+.gcast-cpal .tk .lt.der { width:auto; background:none; color:#59d36a; padding:0; text-align:left; }
 /* hover preview of a completed take: a floating panel beside the palette,
    muted + looping. Its own var block, like .gcast-cpal, because it is a
    body-level element outside the node and can't inherit the studio's. */
@@ -7324,6 +7331,8 @@ function buildUI(node) {
         ? { name: String(sh.lastOut.name), subfolder: String(sh.lastOut.subfolder || ""),
             type: sh.lastOut.type === "temp" ? "temp" : "output" } : null,
       up: (sh.lastUp && sh.lastUp.name) ? { name: String(sh.lastUp.name) } : null,
+      /* the de-rope take in use: listed like any take, never deletable while in use */
+      der: (sh.lastDerope && sh.lastDerope.name) ? { name: String(sh.lastDerope.name) } : null,
       /* bigger than this and tail only = an older upscale pass */
       width: Number(((i === p.idx) ? st : sh.state || {}).width) || 0,
       height: Number(((i === p.idx) ? st : sh.state || {}).height) || 0,
@@ -7353,6 +7362,7 @@ function buildUI(node) {
     }
     const cur = sh.lastOut && sh.lastOut.name;
     const curUp = sh.lastUp && sh.lastUp.name;
+    const curDer = sh.lastDerope && sh.lastDerope.name;
     /* Renders with no latent beside them cannot be upscaled or held, and test
        runs pile them up. Hidden unless Settings says otherwise; the current
        take always shows, whatever it is. */
@@ -7360,27 +7370,32 @@ function buildUI(node) {
     let hidden = 0;
     takes.forEach((t, k) => {
       t.clip = clip;                        // for Delete: the server re-checks against it
-      if (!showAll && !t.full && !t.tail && !t.upscale && t.name !== cur) { hidden++; return; }
+      if (!showAll && !t.full && !t.tail && !t.upscale && !t.derope && t.name !== cur) { hidden++; return; }
       const b = el("button", null);
       b.type = "button";
-      const on = t.upscale ? t.name === curUp : t.name === cur;
+      const on = t.upscale ? t.name === curUp : t.derope ? t.name === curDer : t.name === cur;
       if (on) b.classList.add("on");
       b.append(el("span", "dot"));
       b.append(el("span", "res", t.w ? `${t.w}\u00d7${t.h}` : "\u2014"));
-      b.append(el("span", "lt " + (t.upscale ? "up" : t.full ? "full" : t.tail ? "tail" : "none"),
-                  t.upscale ? (on ? "upscale \u00b7 joined" : "upscale") : t.full ? "full" : t.tail ? "tail" : "no latent"));
+      b.append(el("span", "lt " + (t.upscale ? "up" : t.derope ? "der" : t.full ? "full" : t.tail ? "tail" : "none"),
+                  t.upscale ? (on ? "upscale \u00b7 joined" : "upscale")
+                  : t.derope ? (on ? "de-rope \u00b7 in use" : "de-rope")
+                  : t.full ? "full" : t.tail ? "tail" : "no latent"));
       b.append(el("span", "when", takeWhen(t.mtime)));
       b.title = (t.subfolder ? t.subfolder + "/" : "") + t.name
         + (t.upscale ? "\nAn upscale of this clip. The next linked clip's upscale pass joins onto the one marked joined."
+           : t.derope ? "\nA de-rope pass of this clip. The upscale pass starts from the one in use when it is newer than the draft."
            : t.full ? "\nFull latent: can be upscaled."
            : t.tail ? "\nTail only: latent hold works, it can't be upscaled."
            : "\nNo latent saved beside it.")
-        + (on ? (t.upscale ? "\nJoined onto by the next clip." : "\nCurrent take.")
-              : (t.upscale ? "\nClick to make the next clip join onto this upscale." : "\nClick to use this take."));
+        + (on ? (t.upscale ? "\nJoined onto by the next clip." : t.derope ? "\nThe de-rope in use." : "\nCurrent take.")
+              : (t.upscale ? "\nClick to make the next clip join onto this upscale."
+                 : t.derope ? "\nClick to use this de-rope for the upscale pass." : "\nClick to use this take."));
       if (t.upscale) b.classList.add("upk");
+      if (t.derope) b.classList.add("derk");
       b.addEventListener("pointerdown", (ev) => ev.stopPropagation());
       b.addEventListener("pointerenter", () => queueTakePreview(b, t,
-        () => { if (t.upscale) pickUpTake(i, t); else pickTake(i, t, k === 0); },
+        () => { if (t.upscale) pickUpTake(i, t); else if (t.derope) pickDerTake(i, t); else pickTake(i, t, k === 0); },
         () => { if (cpMenu === menu) void loadTakes(i, box, menu, x, y); },
         !on));
       b.addEventListener("pointerleave", () => {
@@ -7391,6 +7406,7 @@ function buildUI(node) {
         ev.preventDefault(); ev.stopPropagation();
         closeClipPalette();
         if (t.upscale) pickUpTake(i, t);
+        else if (t.derope) pickDerTake(i, t);
         else pickTake(i, t, k === 0);
       });
       box.append(b);
@@ -7413,6 +7429,25 @@ function buildUI(node) {
     storeRecord(p, sh, "lastOut", sh.lastOut);
     console.log(`[H3 Studio] ${shotLabel(sh, i)}: take picked \u2192 ${t.name}`
                 + (t.w ? ` (${t.w}\u00d7${t.h}, ${t.full ? "full" : t.tail ? "tail" : "no"} latent)` : "")
+                + (was && was !== t.name ? ` (was ${was})` : ""));
+    commit();
+    latSig = null;
+    refreshLatentsSoon();
+    tlSig = "";
+    paintTimeline();
+  }
+
+  /* The de-rope take the upscale pass starts from (lastDerope). Stamped now,
+     so it is newer than the draft and the upscale pass takes it; picking a
+     draft take afterwards stamps the draft newer and wins it back. */
+  function pickDerTake(i, t) {
+    const p = proj(), sh = p.shots[i];
+    if (!sh) return;
+    const was = sh.lastDerope && sh.lastDerope.name;
+    sh.lastDerope = { name: t.name, subfolder: t.subfolder || "",
+                      type: t.type === "temp" ? "temp" : "output", t: Date.now(), pick: true };
+    storeRecord(p, sh, "lastDerope", sh.lastDerope);
+    console.log(`[H3 Studio] ${shotLabel(sh, i)}: de-rope take picked \u2192 ${t.name}`
                 + (was && was !== t.name ? ` (was ${was})` : ""));
     commit();
     latSig = null;
