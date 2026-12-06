@@ -340,6 +340,27 @@ def _draft_check(org, canvas_hw):
     return None
 
 
+def _draft_on_disk(cfg, with_derope=False):
+    """The newest render of this clip that has a .h3full beside it and is
+    provably a draft (latent at the clip's canvas size, so never an upscale).
+    Used when h3_data carries no recorded draft - API and serverless runs have
+    no panel to fill upscale.src / derope.src in (issue #49).
+
+    with_derope: the upscale pass also takes a de-roped take when it is the
+    newest, same as the panel does. The de-rope pass itself never does."""
+    clip = cfg.get("clip")
+    if not clip:
+        return None
+    look = {"name": clip["name"], "index": clip["index"], "count": clip["count"],
+            "project": clip["project"], "width": cfg.get("width"),
+            "height": cfg.get("height")}
+    canvas = _canvas_hw(look)
+    for org, _mt in (_latest_for_clip(look, derope=with_derope) or []):
+        if _render_path(org, FULL_SIDECAR) and _draft_check(org, canvas) is True:
+            return org
+    return None
+
+
 def _canvas_hw(c):
     """The clip's canvas in latent cells (pixels / 16, after the node's own
     multiple-of-32 floor), or None when the browser did not say."""
@@ -2056,15 +2077,26 @@ class CSGlideCast:
     @staticmethod
     def _load_full(up, cfg, what="upscale"):
         """The clip's saved full latent, as (latent, frame_count, width, height)."""
-        if not up.get("src"):
+        src = up.get("src")
+        if not src:
+            # No panel filled it in: an API / serverless run (issue #49), or a
+            # workflow saved before the draft existed. Find the draft on disk
+            # by the clip's own name, the way the latent band does.
+            src = _draft_on_disk(cfg, with_derope=(what == "upscale"))
+            if src:
+                print("[H3 Studio] %s pass: no draft recorded in h3_data, using "
+                      "the clip's newest draft on disk: %s"
+                      % (what, "/".join(p for p in (src["subfolder"], src["name"]) if p)))
+        if not src:
             who = clip_label(cfg) or "this clip"
             raise FileNotFoundError(
-                "H3 Studio %s pass: %s has no draft render recorded, so there "
-                "is no latent to %s. The %s pass works on a project clip "
-                "whose draft was rendered with save_latent = full. For any "
-                "other take, load its .h3full with Glide Latent Load instead."
-                % (what, who, what, what))
-        path = _render_path(up.get("src"), FULL_SIDECAR)
+                "H3 Studio %s pass: %s has no draft render recorded, and none was "
+                "found on disk under its name, so there is no latent to %s. The "
+                "%s pass works on a project clip whose draft was rendered with "
+                "save_latent = full (filename_prefix wired from H3 Studio's "
+                "clip name). For any other take, load its .h3full with Glide "
+                "Latent Load instead." % (what, who, what, what))
+        path = _render_path(src, FULL_SIDECAR)
         if path is None:
             who = clip_label(cfg) or "this clip"
             raise FileNotFoundError(
