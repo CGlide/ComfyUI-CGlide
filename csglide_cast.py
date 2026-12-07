@@ -993,6 +993,12 @@ def parse_h3_data(raw):
         # output.
         "save_latent": (data.get("save_latent")
                         if data.get("save_latent") in ("full", "tail", "off") else "full"),
+        # FREE VRAM BEFORE SAMPLING (Settings, off by default). Unloads every
+        # model and empties the CUDA cache once the conditioning is built, so
+        # the sampler loads H3 into a clean card instead of next to whatever
+        # the last run left (encoder, VAE, old latents) - the leftovers that
+        # tip a big clip into the driver's slow system-RAM fallback.
+        "free_vram": bool(data.get("free_vram")),
         "clip": clip,
         "song": _parse_song(data.get("song")),
         "audio_mode": "timeline" if data.get("audio_mode") == "timeline" else "ref",
@@ -2075,6 +2081,29 @@ class CSGlideCast:
                      "cglide_weight": weight}
 
     @staticmethod
+    def _free_vram(cfg):
+        """Settings -> Free VRAM before sampling. Runs after the last encode of
+        the node (refs, guide, latent hold), so nothing here needs the text
+        encoder or the VAE again; the sampler then loads H3 on its own.
+        Costs one reload of the model from RAM per run, which is why it is
+        off by default."""
+        if not cfg.get("free_vram"):
+            return
+        import gc
+        mm = comfy.model_management
+        try:
+            dev = mm.get_torch_device()
+            before = mm.get_free_memory(dev)
+            mm.unload_all_models()
+            gc.collect()
+            mm.soft_empty_cache()
+            after = mm.get_free_memory(dev)
+            print("[H3 Studio] free VRAM before sampling: %.1f GB -> %.1f GB free"
+                  % (before / 1073741824, after / 1073741824))
+        except Exception as e:                      # never block a render on this
+            print("[H3 Studio] free VRAM before sampling skipped: %s" % e)
+
+    @staticmethod
     def _load_full(up, cfg, what="upscale"):
         """The clip's saved full latent, as (latent, frame_count, width, height)."""
         src = up.get("src")
@@ -2388,6 +2417,7 @@ class CSGlideCast:
                          else "x%g refine multiplier" % refine_mul,
                          (", joins onto %s (%d overlap)"
                           % (os.path.basename(up_source), up_overlap)) if up_source else ""))
+                self._free_vram(cfg)
                 return (latent, up_overlap, up_source, clip_label(cfg), locked_audio,
                         cond, self._without_keyframes(refine),
                         out_w, out_h, frame_count, seconds, refine_mul, "tail")
@@ -2417,6 +2447,7 @@ class CSGlideCast:
             label = clip_label(cfg)
             if der and label:
                 label += "_derope"
+            self._free_vram(cfg)
             return (lat, overlap, source, label, locked_audio, cond,
                     self._without_keyframes(refine_cond
                                             if refine_cond is not None else cond),

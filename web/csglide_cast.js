@@ -2327,6 +2327,12 @@ function buildUI(node) {
      and can still be in its temporal dead zone the first time commit runs.
      The upscale pass always saves the tail: the refined tail is what the next
      clip holds on, and the draft's .h3full is the one that matters. */
+  /* FREE VRAM BEFORE SAMPLING, a project setting. Read raw for the same
+     dead-zone reason as saveLatentMode. */
+  const freeVramOn = () => {
+    const s = node.properties && node.properties.gcast_settings;
+    return !!(s && s.freeVram);
+  };
   const saveLatentMode = () => {
     const s = node.properties && node.properties.gcast_settings;
     const v = s && s.saveLatent;
@@ -2516,7 +2522,8 @@ function buildUI(node) {
         /* node-level, like "+ look": Render all clears and refills CONTINUE
            FROM on every link, so a flag kept in the slot would not survive */
         cont_latent: latentHoldOn(), upscale: upscaleMeta(), derope: deropeMeta(),
-        save_latent: upscaleOn() ? "tail" : saveLatentMode() }));
+        save_latent: upscaleOn() ? "tail" : saveLatentMode(),
+        free_vram: freeVramOn() }));
     node.setDirtyCanvas(true, true);
   };
 
@@ -9109,7 +9116,7 @@ function buildUI(node) {
      the next link continued from the old place. The guide alone holds the
      join. Every workflow saved before v4 is switched off once; turning it
      back on after that sticks. */
-  const SETTING_DEFAULTS = { seamRef: false, seamRefV: 4, clipList: false, overlap: 22, takesAll: false, bandUp: false };
+  const SETTING_DEFAULTS = { seamRef: false, seamRefV: 4, clipList: false, overlap: 22, takesAll: false, bandUp: false, freeVram: false };
   function settings() {
     node.properties = node.properties || {};
     const cur = node.properties.gcast_settings;
@@ -9168,6 +9175,18 @@ function buildUI(node) {
       + "in the draft workflow too.";
     bcb.onchange = () => { settings().bandUp = bcb.checked; commit(); tlSig = ""; paintTimeline(); };
     setPanel.append(brow);
+
+    /* Free VRAM before sampling. Off by default: it costs a reload of the
+       model each run, and only earns that when renders stall at random. */
+    const vrow = el("label", "gcast-set-row line");
+    const vcb = el("input"); vcb.type = "checkbox"; vcb.checked = !!cfg.freeVram;
+    vrow.append(vcb, el("div", "t", "Free VRAM before sampling"));
+    vrow.title = "Once the prompt and references are encoded, unload every model and "
+      + "empty the GPU cache, so the sampler loads H3 into a clean card. Fixes renders "
+      + "that crawl at random until you purge the models by hand. Costs a few seconds "
+      + "per run to reload the model.";
+    vcb.onchange = () => { settings().freeVram = vcb.checked; commit(); };
+    setPanel.append(vrow);
 
     const orow = el("div", "gcast-set-row line");
     orow.append(el("div", "t", "Continuation overlap"));
@@ -10783,7 +10802,7 @@ function buildUI(node) {
 /* Printed once on load: which build of this file the browser is running.
    Browsers cache extension scripts hard, so "I updated it and nothing
    changed" is answered by this line before anything else. */
-const H3_BUILD = "1.5.1 \u00b7 2026-11-23";
+const H3_BUILD = "1.5.5 \u00b7 2026-12-07";
 console.log(`[H3 Studio] build ${H3_BUILD}`);
 
 /* Keep the studio overlay on the node's width. A stored width that is not
