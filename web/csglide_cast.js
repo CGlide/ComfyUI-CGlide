@@ -377,6 +377,10 @@ function parseInitial(raw) {
          it. Kept so a reload still knows the slot is the chain's and not a
          hand-picked reference to be preserved. */
       if (o.seam) r.seam = true;
+      /* A look carry Render put there by itself (cuts, or links with "on
+         links"), as opposed to one loaded by hand with the "last render"
+         button. UI-only, like `seam`: it is what lets the next run clear it. */
+      if (o.runLook) r.runLook = true;
       if (o.spanNote) r.spanNote = String(o.spanNote);
       if (Number.isFinite(+o.spanScore)) r.spanScore = +o.spanScore;
     }
@@ -7761,11 +7765,29 @@ function buildUI(node) {
     } catch (e) { return ""; }
   }
 
+  /* Newer frontends only show progress, previews and outputs for a job they
+     know belongs to the open workflow. Their own Run button registers that;
+     api.queuePrompt does not, so the nodes stayed dark and Glide Video got
+     nothing until the film. app.queuePrompt would register it, but it also
+     rolls every seed set to randomize between clips. Older frontends have no
+     registerJobOwner and do not need it. */
+  function claimJob(id, workflow) {
+    try {
+      const stores = app.extensionManager?._p?._s;
+      const exec = stores?.get("execution");
+      if (workflow && exec?.registerJobOwner) exec.registerJobOwner(id, workflow);
+    } catch (e) {
+      console.warn("[H3 Studio] no live progress on the nodes for this render:", e);
+    }
+  }
+
   async function queueOnce() {
+    const workflow = app.extensionManager?.workflow?.activeWorkflow;
     const p = await app.graphToPrompt();
     const res = await api.queuePrompt(0, p);
     const id = res && (res.prompt_id || res.promptId);
     if (!id) throw new Error("the server accepted no prompt id");
+    claimJob(id, workflow);
     return id;
   }
 
@@ -8135,7 +8157,8 @@ function buildUI(node) {
     q(".sub").textContent =
       run.note || (scopeText(run.scope)
                    + (run.links ? `, ${run.links} link${run.links === 1 ? "" : "s"}` : "")
-                   + (run.look ? ", look carried across cuts" : "")
+                   + (run.look ? (run.lookLinks ? ", look carried across cuts and links"
+                                                : ", look carried across cuts") : "")
                    + (run.skipped ? `, ${run.skipped} skipped` : ""));
     bShotsLbl.textContent = st2 && st2.max > 0
       ? `Rendering ${run.k + 1}/${run.total} · ${Math.floor((st2.v / st2.max) * 100)}%`
@@ -8180,9 +8203,10 @@ function buildUI(node) {
      run or last week. That is what makes a scope that starts mid-chain work,
      and what lets one link be re-rolled on its own. A skipped clip inside the
      range still hands its old render to the next one. */
-  async function renderAll(scope, alsoLook) {
+  async function renderAll(scope, alsoLook, alsoLinks) {
     if (run) return;
     const look = !!alsoLook;
+    const lookLinks = look && !!alsoLinks;
     const p = proj();
     if (!p.shots.length) {
       alert("H3 Studio: this project has no clips yet.");
@@ -8292,12 +8316,13 @@ function buildUI(node) {
     queue.forEach((i) => {
       const s = p.shots[i] && p.shots[i].state;
       if (!s || !s.slots || !Array.isArray(s.slots.videos)) return;
-      /* Only the seam reference, which Render puts in video 3 by itself.
-         Videos 1 and 2 are left alone whatever is in them: they are loaded
-         by hand (a look carry from the "last render" button is a choice too),
-         and Render's own "+ look" overwrites video 1 when it is on anyway. */
+      /* Only what Render put there by itself: the seam reference in video 3,
+         and a look carry in video 1 marked runLook. Anything loaded by hand
+         is left alone (a look carry from the "last render" button is a choice
+         too). Without this, a link that got the look on one run would keep a
+         stale one on the next run with "on links" off. */
       s.slots.videos = s.slots.videos.map((v) => {
-        if (v && v.file && v.seam) { swept++; return {}; }
+        if (v && v.file && (v.seam || v.runLook)) { swept++; return {}; }
         return v;
       });
       /* CONTINUE FROM too: an unlinked clip must not continue from anything,
@@ -8319,7 +8344,7 @@ function buildUI(node) {
       commit();
     }
     await runLoop({
-      v: 1, id: uid(), t: Date.now(), scope, look, links, queue,
+      v: 1, id: uid(), t: Date.now(), scope, look, lookLinks, links, queue,
       skipped: range.length - queue.length, startIdx: p.idx,
       k: 0, promptId: null, made: [],
     }, false);
@@ -8402,7 +8427,7 @@ function buildUI(node) {
     claimRun(state.id);
     run = { cancel: false, force: false, waiters: [], i: queue[state.k], k: state.k,
             total: queue.length, skipped: state.skipped || 0, scope: state.scope,
-            look: state.look, links: state.links || 0,
+            look: state.look, lookLinks: !!state.lookLinks, links: state.links || 0,
             note: resumed ? "picking the run back up\u2026" : "", made: (state.made || []).slice(),
             /* for the panel only: queue, timings, live sampler progress */
             queue: queue.slice(), upscale: !!state.upscale, derope: !!state.derope, t0: Date.now(), clipT0: Date.now(),
@@ -8421,6 +8446,7 @@ function buildUI(node) {
 
     let stopped = false, handedOver = false;
     const look = state.look;
+    const lookLinks = !!state.lookLinks;
     try {
       for (let k = state.k; k < queue.length; k++) {
         if (!ownsRun(state.id)) { handedOver = true; break; }
@@ -8487,19 +8513,34 @@ function buildUI(node) {
                       + `already set (${st.cont.file})`);
           }
 
-          /* The look is for CUTS. A linked clip already has the guide at the
-             seam and the seam reference holding the subject past it; a look
-             reference from the same clip on top of those competes rather than
-             helps. Unlinked clips are where it is the only thread there is. */
-          if (!state.upscale && !linked && look && pred) {
-            if (!from) {
-              console.log(`[H3 Studio] Render: no render of ${shotLabel(pred, i - 1)} recorded, `
+          /* The look is for CUTS by default. A linked clip already has the
+             guide at the seam and the seam reference holding the subject past
+             it, and on some shots a look reference from the same clip on top
+             competes rather than helps. "on links" opts the links in too: one
+             latent frame (5f) of the clearest moment, there to establish the
+             room and the grade for the whole clip - it carries no timing. */
+          if (!state.upscale && !state.derope && look && pred && (!linked || lookLinks)) {
+            /* Where the look comes from. A cut takes the clip just before it.
+               A link takes the FIRST clip of its chain: every link re-rendered
+               from the one before drifts a little (the jazz test came back
+               baked after six), so the look is pinned to the clean start of
+               the chain rather than relayed from clip to clip. Falls back to
+               the clip before when the chain start has no render recorded. */
+            let si = i - 1;
+            if (linked) {
+              let c = i;
+              while (c > 0 && p.shots[c].link) c--;
+              if (p.shots[c] && p.shots[c].lastOut) si = c;
+            }
+            const lookFrom = (p.shots[si] && p.shots[si].lastOut) || null;
+            if (!lookFrom) {
+              console.log(`[H3 Studio] Render: no render of ${shotLabel(p.shots[si], si)} recorded, `
                         + `no look to carry into ${shotLabel(sh, i)}`);
             } else {
-              run.note = "carrying the look from " + shotLabel(pred, i - 1) + "\u2026"; paintRun();
+              run.note = "carrying the look from " + shotLabel(p.shots[si], si) + "\u2026"; paintRun();
               const slot = st.slots.videos[0];
-              await raceCancel(adoptInto(slot, from, { silent: true, reference: true }));
-              slot.carry = true;
+              await raceCancel(adoptInto(slot, lookFrom, { silent: true, reference: true }));
+              slot.carry = true; slot.runLook = true;
               run.note = "choosing the clearest window\u2026"; paintRun();
               const got = await raceCancel(applySmartSpan(slot));
               if (got) {
@@ -9840,8 +9881,28 @@ function buildUI(node) {
     labLook.onpointerdown = (e) => e.stopPropagation();
     labLook.title = "On every UNLINKED clip, hand it the clearest window of the "
       + "clip before it as an ordinary video reference \u2014 separate takes that stay "
-      + "in the same room. Linked clips never get it: the guide and the seam "
-      + "reference already carry them. Uses video slot 1.";
+      + "in the same room. Tick \u201con links\u201d to give linked clips the same look "
+      + "reference on top of the guide. Uses video slot 1.";
+    /* "on links": the same look carry, on linked clips too. Off unless asked
+       for - see renderAll for why links skip it by default. */
+    const labLookL = el("label", "gcast-chk");
+    const cbLookL = el("input"); cbLookL.type = "checkbox";
+    cbLookL.checked = node.properties.gcast_run_look_links === true;
+    const paintLookL = () => {
+      cbLookL.disabled = !!run || !cbLook.checked;
+      labLookL.style.opacity = cbLook.checked ? "" : "0.45";
+    };
+    cbLookL.onchange = () => { node.properties.gcast_run_look_links = cbLookL.checked; };
+    cbLook.onchange = () => { node.properties.gcast_run_look = cbLook.checked; paintLookL(); };
+    labLookL.append(cbLookL, el("span", null, "on links"));
+    labLookL.onpointerdown = (e) => e.stopPropagation();
+    labLookL.title = "Also give LINKED clips the look reference: one latent frame (5 frames) "
+      + "from the clearest moment of the FIRST clip of their chain (so drift does not "
+      + "add up link after link), in video slot 1, next to the "
+      + "CONTINUE FROM guide and the seam reference. It carries no timing - it is there "
+      + "to establish the room and the grade for the whole clip. Off by default: on some "
+      + "shots a reference from the same clip competes with the guide.";
+    paintLookL();
 
     const bRun = el("button", "gcast-btn run");
     /* A small rocket, drawn upright and turned 45deg so it climbs to the right.
@@ -9874,7 +9935,8 @@ function buildUI(node) {
     paintRunTitle();
     bRun.disabled = !p.shots.length || !!run;
     bRun.onclick = (e) => { e.stopPropagation(); closeShots();
-                            renderAll(selScope.value, cbLook.checked); };
+                            renderAll(selScope.value, cbLook.checked,
+                                      cbLook.checked && cbLookL.checked); };
     /* ASSEMBLE FILM. With Glide Join on output = clip, every clip's render
        is that clip alone; this puts them together once, each cut where the
        next one took over (read off the next clip's own file), encoded with
@@ -9897,7 +9959,7 @@ function buildUI(node) {
     const box = el("div", "gcast-scopebox");
     const r1 = el("div", "r1"), r2 = el("div", "r2");
     r1.append(el("div", "lbl", "Scope"), selScope,
-              el("span", "both", "\u2193 for Render and Assemble"), el("div", "spacer"), labLook);
+              el("span", "both", "\u2193 for Render and Assemble"), el("div", "spacer"), labLook, labLookL);
     r2.append(bRun, bAsm);
     box.append(r1, r2);
     rfoot.append(box);
