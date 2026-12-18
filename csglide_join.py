@@ -27,6 +27,7 @@ gain-plus-lift flicker: mean matching left 0.021 pixel error, affine left
 """
 
 import collections
+import json
 import os
 
 import numpy as np
@@ -53,6 +54,7 @@ OUTPUT_MODES = ["film", "clip"]
 JOIN_MARK = "[cglide-join]"
 FIT_SIZE = 48          # frames are averaged to this before fitting
 ALIGN_SEARCH = 2       # frames either way when checking correspondence
+EASE_FRAMES = 48       # clean start: frames the correction takes to leave
 
 
 # --------------------------------------------------------------------------
@@ -386,6 +388,29 @@ def _tracked_affine(src, ext, ov):
     return gains, offs, shift
 
 
+def _ease_off(gains, offs, ov):
+    """Let the held correction go over EASE_FRAMES past the overlap.
+
+    For H3 Studio's clean start: the overlap was brought back to the look of
+    the chain's first clip, so the last fit is the drift it took OUT. Held to
+    the end of the clip it would all come back, link after link.
+    """
+    n = min(EASE_FRAMES, gains.shape[0] - ov)
+    w = (1.0 - torch.arange(1, gains.shape[0] - ov + 1, dtype=gains.dtype)
+         / (n + 1)).clamp(min=0.0)[:, None]
+    gains[ov:] = 1.0 + (gains[ov:] - 1.0) * w
+    offs[ov:] = offs[ov:] * w
+
+
+def _clean_start_on(prompt, uid):
+    """Did the H3 Studio wired into overlap_frames send a clean start?"""
+    try:
+        link = prompt[str(uid)]["inputs"]["overlap_frames"]
+        return bool(json.loads(prompt[str(link[0])]["inputs"]["h3_data"]).get("clean_start"))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 def _scurve(n):
     """Weights 0..1 for the continuation's side of a ramped join.
 
@@ -481,6 +506,7 @@ class CSGlideJoin:
                                "source, so RAM grows with every link: at 1080p a "
                                "minute of film is ~35 GB."}),
             },
+            "hidden": {"prompt": "PROMPT", "unique_id": "UNIQUE_ID"},
         }
 
     RETURN_TYPES = ("IMAGE", "AUDIO", "INT", "STRING")
@@ -492,7 +518,7 @@ class CSGlideJoin:
 
     # ---------------- picture ----------------
 
-    def _join_images(self, src, ext, ov, mode, blend, match):
+    def _join_images(self, src, ext, ov, mode, blend, match, ease=False):
         if ov <= 0:
             return torch.cat([src, ext], dim=0)
         if ov > src.shape[0]:
@@ -511,7 +537,11 @@ class CSGlideJoin:
             # the source's own frames survive, so one fit measured at the cut is
             # all the continuation needs
             g, o = _affine_fit(src[-1], ext[ov - 1])
-            ext = (ext * g + o).clamp(0.0, 1.0)
+            gains, offs = g.repeat(ext.shape[0], 1), o.repeat(ext.shape[0], 1)
+            if ease:
+                _ease_off(gains, offs, ov)
+            ext = (ext * gains.view(-1, 1, 1, 3)
+                   + offs.view(-1, 1, 1, 3)).clamp(0.0, 1.0)
             print("[Glide Join] level matched at the cut, gain %.3f %.3f %.3f, "
                   "offset %.4f %.4f %.4f"
                   % (float(g[0]), float(g[1]), float(g[2]),
@@ -522,14 +552,22 @@ class CSGlideJoin:
                 print("[Glide Join] frame correspondence was off by %+d - corrected "
                       "here, but the anchor window is a frame out." % shift)
             if gains is not None:
+                if ease:
+                    _ease_off(gains, offs, ov)
                 ext = (ext * gains.view(-1, 1, 1, 3)
                        + offs.view(-1, 1, 1, 3)).clamp(0.0, 1.0)
                 n = min(ov, ext.shape[0])
                 print("[Glide Join] level tracked over %d frames, gain %.3f..%.3f, "
-                      "held at %.3f %.3f %.3f / %.4f %.4f %.4f"
+                      "%s %.3f %.3f %.3f / %.4f %.4f %.4f"
                       % (n, float(gains[:n].min()), float(gains[:n].max()),
+                         "clean start: eases off to" if ease else "held at",
                          float(gains[-1][0]), float(gains[-1][1]), float(gains[-1][2]),
                          float(offs[-1][0]), float(offs[-1][1]), float(offs[-1][2])))
+
+        if ease:
+            # the recoloured overlap is there to steer H3 and decodes blotchy:
+            # show the source's own frames of it
+            ext = torch.cat([src[-ov:], ext[ov:]], dim=0)
 
         if mode == "hard_cut":
             return torch.cat([src, ext[ov:]], dim=0)
@@ -662,7 +700,7 @@ class CSGlideJoin:
 
     def join(self, source_video, images, overlap_frames, seam_mode,
              seam_blend_frames, match_levels, audio=None, fps=24.0, match_tail=True,
-             locked_audio=None, output="clip"):
+             locked_audio=None, output="clip", prompt=None, unique_id=None):
         audio = self._splice_locked(audio, locked_audio)
 
         # No source clip means this is not a continuation at all - the CONTINUE
@@ -678,14 +716,15 @@ class CSGlideJoin:
         path = _open_source(source_video)
         chain = _read_chain(path)
         ov = max(0, int(overlap_frames))
+        ease = _clean_start_on(prompt, unique_id)
         if output == "clip":
             return self._join_clip(path, chain, images, ov, seam_mode,
                                    int(seam_blend_frames), bool(match_levels),
-                                   audio, float(fps), bool(match_tail))
+                                   audio, float(fps), bool(match_tail), ease)
         src = _load_frames(path)
 
         out = self._join_images(src, images, ov, seam_mode,
-                                int(seam_blend_frames), bool(match_levels))
+                                int(seam_blend_frames), bool(match_levels), ease)
 
         if seam_mode == "hard_cut":
             cut_frames, ext_skip = src.shape[0], ov
@@ -707,7 +746,7 @@ class CSGlideJoin:
         """How many frames at the END of the source this clip replaces."""
         return 0 if (ov <= 0 or mode == "hard_cut") else ov
 
-    def _clip_images(self, tail, ext, ov, mode, blend, match):
+    def _clip_images(self, tail, ext, ov, mode, blend, match, ease=False):
         """This clip's own frames, exactly as they appear in the film.
 
         Runs the SAME _join_images as output = film, on the source's last
@@ -717,7 +756,7 @@ class CSGlideJoin:
         source came out in front of them. By construction, film mode's output
         equals source[:-trim] + this.
         """
-        out = self._join_images(tail, ext, ov, mode, blend, match)
+        out = self._join_images(tail, ext, ov, mode, blend, match, ease)
         return out[tail.shape[0] - self._trim_prev(ov, mode):]
 
     def _clip_audio(self, ext_audio, ext_skip, frames, fps, match_tail):
@@ -741,14 +780,14 @@ class CSGlideJoin:
         return {"waveform": wf[None].contiguous(), "sample_rate": rate}
 
     def _join_clip(self, path, chain, images, ov, mode, blend, match,
-                   audio, fps, match_tail):
+                   audio, fps, match_tail, ease=False):
         # ov frames for the fits; at least one so hard_cut / no-overlap still
         # has the source's last frame to measure the cut against
         tail = _load_tail(path, max(1, ov))
         if ov > tail.shape[0]:
             raise ValueError("Glide Join: overlap is %d frames but the source only "
                              "has %d." % (ov, tail.shape[0]))
-        out = self._clip_images(tail, images, ov, mode, blend, match)
+        out = self._clip_images(tail, images, ov, mode, blend, match, ease)
         trim = self._trim_prev(ov, mode)
         ext_skip = ov if (mode == "hard_cut" and ov > 0) else 0
         out_audio = self._clip_audio(audio, ext_skip, out.shape[0], fps, match_tail)

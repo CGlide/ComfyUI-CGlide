@@ -2280,6 +2280,24 @@ function buildUI(node) {
   const pickOf = (o) => (o && o.name)
     ? { name: String(o.name), subfolder: String(o.subfolder || ""),
         type: o.type === "temp" ? "temp" : "output" } : null;
+
+  /* The first clip of the chain clip i belongs to (i itself when unlinked). */
+  const chainStart = (p, i) => {
+    while (i > 0 && p.shots[i].link) i--;
+    return i;
+  };
+
+  /* CLEAN START. Off unless ticked: hands every link the render of the first
+     clip of its chain, so the held tail gets that clip's look back and the
+     drift does not add up link after link. Glide Join reads it as well. */
+  const cleanStartOn = () => node.properties.gcast_clean_start === true;
+  function cleanStartMeta() {
+    const p = node.properties && node.properties.gcast_project;
+    if (!cleanStartOn() || !latentHoldOn() || !p || !Array.isArray(p.shots) || !p.shots[p.idx]) return null;
+    const c = chainStart(p, p.idx);
+    return c < p.idx ? pickOf(p.shots[c].lastOut) : null;
+  }
+
   function upscaleMeta() {
     if (!upscaleOn()) return null;
     const p = node.properties && node.properties.gcast_project;
@@ -2525,7 +2543,8 @@ function buildUI(node) {
       { clip: clipMeta(), song: songMeta(),
         /* node-level, like "+ look": Render all clears and refills CONTINUE
            FROM on every link, so a flag kept in the slot would not survive */
-        cont_latent: latentHoldOn(), upscale: upscaleMeta(), derope: deropeMeta(),
+        cont_latent: latentHoldOn(), clean_start: cleanStartMeta(),
+        upscale: upscaleMeta(), derope: deropeMeta(),
         save_latent: upscaleOn() ? "tail" : saveLatentMode(),
         free_vram: freeVramOn() }));
     node.setDirtyCanvas(true, true);
@@ -4833,6 +4852,22 @@ function buildUI(node) {
                  + "beside the clip. Falls back to the normal guide when there is "
                  + "none. Applies to every linked clip.";
       card.append(lab3);
+
+      const lab4 = el("label", "gcast-chk");
+      const cb4 = el("input"); cb4.type = "checkbox";
+      cb4.checked = cleanStartOn();
+      cb4.disabled = !latentHoldOn();
+      lab4.style.opacity = cb4.disabled ? "0.45" : "";
+      cb4.onchange = () => { node.properties.gcast_clean_start = cb4.checked; commit(); };
+      lab4.append(cb4, el("span", null, "clean start (less drift)"));
+      lab4.onpointerdown = (e) => e.stopPropagation();
+      lab4.title = "Give the held frames the look of the chain's first clip again "
+                 + "before H3 continues from them, so brightness, colour and sharpness "
+                 + "do not climb link after link. Works from the third clip on. Needs "
+                 + "latent hold, the first clip's full latent, and match_levels on in "
+                 + "Glide Join. For long chains in one scene: if the place or the "
+                 + "light changes along the way, leave it off.";
+      card.append(lab4);
     }
 
     wireDrop(body || card, slot, kind, kind === "video" ? ACCEPT_VIDEO : ACCEPT_AUDIO, token);
@@ -8528,8 +8563,7 @@ function buildUI(node) {
                the clip before when the chain start has no render recorded. */
             let si = i - 1;
             if (linked) {
-              let c = i;
-              while (c > 0 && p.shots[c].link) c--;
+              const c = chainStart(p, i);
               if (p.shots[c] && p.shots[c].lastOut) si = c;
             }
             const lookFrom = (p.shots[si] && p.shots[si].lastOut) || null;

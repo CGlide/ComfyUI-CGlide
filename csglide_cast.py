@@ -437,6 +437,45 @@ def _upscale_workflow(prompt, uid):
     return up
 
 
+def _clean_look(org, held):
+    """CLEAN START: the held tail with the look of the chain's first clip.
+
+    The held tail is bit exact, but H3 still answers it a little brighter, more
+    saturated and crunchier, and the next link holds that: +25% brightness over
+    seven talking clips. So every latent channel of the tail gets the mean it
+    has in the first clip, read where that clip looks most like the tail (a wide
+    opening shot says nothing about a close-up). All of the tail, up to the
+    join: H3 follows its last frames most, and fading the correction out before
+    them brought the drift back. Only the mean: matching the spread as well
+    decoded blotchy and left the skin paler.
+
+    The tail is then only there to steer H3. Glide Join shows the previous
+    clip's own frames for it and eases the level over after the seam.
+    Holding on to the first clip is the idea of roycho87's Geiru Context Suite.
+    """
+    path = _render_path(org, FULL_SIDECAR)
+    if path is None:
+        print("[H3 Studio] clean start: no full latent (.h3full) for %s - plain "
+              "latent hold" % org["name"])
+        return held
+    from safetensors.torch import load_file
+    first = load_file(path)["video"].to(held)
+    k = held.shape[2]
+    if first.shape[3:] != held.shape[3:] or first.shape[2] < k:
+        print("[H3 Studio] clean start: %s is %dx%d latent, this clip is %dx%d - "
+              "plain latent hold" % (org["name"], first.shape[4], first.shape[3],
+                                     held.shape[4], held.shape[3]))
+        return held
+    # the first latent frame of every 17 pictures holds ONE picture, like the
+    # first held one, so only those compare
+    near = int(((first[:, :, ::5] - held[:1, :, :1]) ** 2).mean((0, 1, 3, 4)).argmin())
+    at = min(near * 5, first.shape[2] - k)
+    dims = (2, 3, 4)
+    look = first[:, :, at:at + k]
+    print("[H3 Studio] clean start: the look of %s at %.1fs" % (org["name"], near * 17 / FPS))
+    return held - held.mean(dims, keepdim=True) + look.mean(dims, keepdim=True)
+
+
 def _find_latent_sidecar(cont):
     """The .h3latent Glide Video wrote beside the clip CONTINUE FROM holds.
 
@@ -976,6 +1015,9 @@ def parse_h3_data(raw):
         # of a re-encoded guide. A node setting, sent at the top of h3_data
         # because Render all clears and refills `cont` on every link.
         "cont_latent": bool(data.get("cont_latent")),
+        # CLEAN START: the render of the chain's first clip, on linked clips
+        # only. See _clean_look. Glide Join reads it too (_clean_start_on).
+        "clean_start": _clean_origin(data.get("clean_start")),
         # UPSCALE PASS: build this clip from its saved full latent (.h3full,
         # next to its draft render) instead of an empty one, and hand Glide
         # Join the previous clip's UPSCALED render. Sent by the panel only
@@ -2214,6 +2256,8 @@ class CSGlideCast:
         new_video = video.clone()
         new_video[:, :, :k] = pv[:, :, -k:].to(device=video.device, dtype=video.dtype) \
             .expand(video.shape[0], -1, -1, -1, -1)
+        if cfg.get("clean_start"):
+            new_video[:, :, :k] = _clean_look(cfg["clean_start"], new_video[:, :, :k])
         v_mask = torch.ones_like(video)
         v_mask[:, :, :k] = 0.0
 
