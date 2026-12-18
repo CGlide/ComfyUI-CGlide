@@ -34,6 +34,11 @@ except ImportError:
     import csglide_run as _run
 
 try:
+    from .csglide_paths import safe_join
+except ImportError:
+    from csglide_paths import safe_join
+
+try:
     from .csglide_video_presets import (
         available_presets, build_ffmpeg_cmd, container_for,
         needs_preview_copy, pipe_format, probe_video, resolve_preset,
@@ -110,21 +115,6 @@ def _expand_filename_prefix(prefix):
     return prefix
 
 
-def _inside(root, target):
-    """True when target is root or sits somewhere under it.
-
-    realpath on both sides, so "..", symlinks and junctions are resolved
-    before comparing. normcase because Windows paths compare case-blind.
-    commonpath raises on two different drives -- that is outside too.
-    """
-    root = os.path.normcase(os.path.realpath(root))
-    target = os.path.normcase(os.path.realpath(target))
-    try:
-        return os.path.commonpath([root, target]) == root
-    except ValueError:
-        return False
-
-
 def _next_path(directory, prefix, ext):
     """ComfyUI-style incrementing filename: prefix_00001.ext
 
@@ -137,7 +127,7 @@ def _next_path(directory, prefix, ext):
     subdir = os.path.dirname(prefix)
     base = os.path.basename(prefix) or "glide"
     target = os.path.join(directory, subdir) if subdir else directory
-    if not _inside(directory, target):
+    if safe_join(directory, subdir) is None:
         raise ValueError(
             "Glide Video: filename_prefix '%s' points outside the output "
             "folder. Use a relative path like 'glide/MyClip' -- a slash makes "

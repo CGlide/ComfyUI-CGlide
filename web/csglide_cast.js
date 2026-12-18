@@ -4600,9 +4600,9 @@ function buildUI(node) {
 
     if (sm) {
       const sb = el("div", "song");
-      sb.textContent = `♪ song ${songClock(sm.start)} → ${songClock(sm.start + clipSecs)}`
+      sb.textContent = `♪ audio ${songClock(sm.start)} → ${songClock(sm.start + clipSecs)}`
         + (sm.strength < 1 ? ` · hold ${sm.strength.toFixed(2)}` : "");
-      sb.title = "The project song, held over the whole clip. Timeline audio is "
+      sb.title = "The project audio, held over the whole clip. Timeline audio is "
         + "written over it where they overlap.";
       bed.append(sb);
       bed.classList.add("withsong");
@@ -4950,8 +4950,8 @@ function buildUI(node) {
         lenNote.innerHTML += `<div class="gcast-songwin${past || tail ? " warn" : ""}">`
           + `♪ ${songClock(sm.start)} → ${songClock(end)} locked`
           + (sm.strength < 1 ? ` at ${sm.strength.toFixed(2)}` : "")
-          + (past ? " · past the end of the song" : "")
-          + (tail ? " · song ends inside this clip" : "")
+          + (past ? " · past the end of the audio" : "")
+          + (tail ? " · audio ends inside this clip" : "")
           + `</div>`;
       }
     }
@@ -9420,7 +9420,7 @@ function buildUI(node) {
   async function pickSong(fileObj) {
     const f = fileObj || await pickFile(ACCEPT_AUDIO);
     if (!f) return;
-    busy("uploading song…");
+    busy("uploading audio…");
     try {
       const name = await uploadFile(f);
       const dur = await probeDuration(viewURL(name), false);
@@ -9439,20 +9439,23 @@ function buildUI(node) {
       }
       commit(); render(); renderShots();
     } catch (e) {
-      alert("H3 Studio: could not add the song — " + e);
+      alert("H3 Studio: could not add the audio — " + e);
     } finally { busy(null); }
   }
 
   function clearSong() {
     const p = proj();
     if (!p.song) return;
-    if (!confirm("Remove the song from this project?\n\nClips keep their lengths "
+    if (!confirm("Remove the audio from this project?\n\nClips keep their lengths "
                  + "and links; they just stop locking a track.")) return;
     delete p.song;
     commit(); render(); renderShots();
   }
 
-  const SONG_LENS = [[243, "10s"], [294, "12s"], [362, "15s"]];
+  /* 15s is as far as H3 was trained. Past it still holds at low resolution,
+     e.g. a small picture-in-picture talking avatar. */
+  const SONG_LENS = [[243, "10s"], [294, "12s"], [362, "15s"],
+                     [481, "20s"], [600, "25s"], [719, "30s"]];
 
   /* Clip lengths that cover the song from its start to its end. Every clip
      after the first gives SONG_OVERLAP frames back to the seam, and the last
@@ -9486,14 +9489,14 @@ function buildUI(node) {
     const sg = p.song;
     if (!sg || !sg.file) return;
     if (!(sg.dur > 0)) {
-      alert("H3 Studio: the browser could not read this song's length, so there "
+      alert("H3 Studio: the browser could not read this file's length, so there "
             + "is nothing to lay out against. Try re-adding it as WAV or MP3.");
       return;
     }
     const F = alignFrames(+sg.len || 243);
     const lens = songPlan(sg, F);
     if (!lens.length) {
-      alert("H3 Studio: the song's start is past its end.");
+      alert("H3 Studio: the audio's start is past its end.");
       return;
     }
     const have = p.shots.length || 1;
@@ -9509,7 +9512,7 @@ function buildUI(node) {
       + `.\n\nEvery clip is linked to the one before it. Revert undoes this.`);
     if (!ok) return;
 
-    snapProject("before laying out the song");
+    snapProject("before laying out the audio");
     stash();
     const tmpl = inheritedState();
     /* New clips take the references, not the timeline audio: pieces placed
@@ -9538,15 +9541,15 @@ function buildUI(node) {
     const stop = (e) => e.stopPropagation();
 
     const row = el("div", "gcast-shots-foot song");
-    row.append(el("div", "lbl", "Song"));
+    row.append(el("div", "lbl", "Audio / Song"));
     const bFile = el("button", "gcast-btn ghost songfile",
-      sg ? "♪ " + String(sg.file).split("/").pop() : "Add song…");
+      sg ? "♪ " + String(sg.file).split("/").pop() : "Add audio / song…");
     bFile.title = sg
       ? `${sg.file}${sg.dur ? " · " + songClock(sg.dur) : ""}. Click to swap it for another `
         + "file, or drop one here."
-      : "One track for the whole project. Each clip locks its own window of it into "
-        + "the latent, so H3 animates against the real song instead of making one up. "
-        + "Click or drop an audio file.";
+      : "One track for the whole project: a song, a voice-over, a talking avatar's "
+        + "speech. Each clip locks its own window of it into the latent, so H3 animates "
+        + "against the real sound instead of making one up. Click or drop an audio file.";
     bFile.disabled = !!run;
     bFile.onclick = (e) => { e.stopPropagation(); pickSong(); };
     bFile.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); };
@@ -9564,7 +9567,7 @@ function buildUI(node) {
       cbOn.disabled = !!run;
       cbOn.onchange = () => { sg.on = cbOn.checked; commit(); render(); };
       labOn.append(cbOn, el("span", null, "lock"));
-      labOn.title = "Off keeps the song in the project but renders without it.";
+      labOn.title = "Off keeps the audio in the project but renders without it.";
       labOn.onpointerdown = stop;
 
       const num = (val, min, max, step, title, onSet) => {
@@ -9582,17 +9585,17 @@ function buildUI(node) {
         return n;
       };
       const inFrom = num(+(sg.start || 0).toFixed(2), 0, Math.max(0, +sg.dur || 3600), 0.01,
-        "Seconds into the song where the FIRST clip starts. Every later clip follows "
+        "Seconds into the audio where the FIRST clip starts. Every later clip follows "
         + "from its length and links.",
         (v) => { sg.start = v; });
       const inHold = num(Number.isFinite(+sg.strength) ? +sg.strength : 1, 0, 1, 0.05,
-        "How hard the song is held. 1 keeps it exactly. A little lower lets H3 "
+        "How hard the audio is held. 1 keeps it exactly. A little lower lets H3 "
         + "rework the sound slightly so picture and sound sit together better.",
         (v) => { sg.strength = v; });
 
-      /* spelled out, not just a cross: it is the only way to drop the song */
-      const bX = el("button", "gcast-btn ghost songrm", "× Remove song");
-      bX.title = "Remove the song from the project";
+      /* spelled out, not just a cross: it is the only way to drop the track */
+      const bX = el("button", "gcast-btn ghost songrm", "× Remove audio");
+      bX.title = "Remove the audio from the project";
       bX.disabled = !!run;
       bX.onclick = (e) => { e.stopPropagation(); clearSong(); };
 
@@ -9617,10 +9620,10 @@ function buildUI(node) {
     if (over.length && sg.on !== false) {
       const w = el("div", "gcast-shots-foot song lay warnrow");
       w.append(el("div", "lbl",
-        `${over.length} clip${over.length > 1 ? "s have" : " has"} timeline audio replacing the song`));
+        `${over.length} clip${over.length > 1 ? "s have" : " has"} timeline audio replacing the project audio`));
       w.append(el("div", "spacer"));
       const bClr = el("button", "gcast-btn", "Clear it");
-      bClr.title = "Empty the audio slots of those clips so the song plays straight "
+      bClr.title = "Empty the audio slots of those clips so the project audio plays straight "
         + "through. References, prompts and lengths are untouched. Revert undoes it.";
       bClr.disabled = !!run;
       bClr.onclick = (e) => {
@@ -9643,7 +9646,7 @@ function buildUI(node) {
     const plan = sg.dur > 0 ? songPlan(sg, F) : [];
     lay.append(el("div", "lbl",
       sg.dur > 0
-        ? `${songClock(Math.max(0, sg.dur - (+sg.start || 0)))} of song → `
+        ? `${songClock(Math.max(0, sg.dur - (+sg.start || 0)))} of audio → `
           + `${plan.length} clip${plan.length === 1 ? "" : "s"}`
         : "length unknown"));
     lay.append(el("div", "spacer"));
@@ -9652,12 +9655,13 @@ function buildUI(node) {
       const o = el("option", null, `${t} (${v}f)`); o.value = String(v); selLen.append(o);
     });
     selLen.value = SONG_LENS.some(([v]) => v === F) ? String(F) : "243";
-    selLen.title = "Clip length for the layout. Each link gives 22 frames back to the seam.";
+    selLen.title = "Clip length for the layout. Each link gives 22 frames back to the seam. "
+      + "Past 15s is longer than H3 was trained on: keep the resolution low.";
     selLen.onpointerdown = stop;
     selLen.disabled = !!run;
     selLen.onchange = () => { sg.len = +selLen.value; commit(); renderShots(); };
     const bLay = el("button", "gcast-btn", "Lay out clips");
-    bLay.title = "Make the project one linked chain that covers the song, then Render "
+    bLay.title = "Make the project one linked chain that covers the audio, then Render "
                + "the whole project.";
     bLay.disabled = !!run || !(sg.dur > 0);
     bLay.onclick = (e) => { e.stopPropagation(); layOutSong(); };
@@ -10864,7 +10868,7 @@ function buildUI(node) {
 /* Printed once on load: which build of this file the browser is running.
    Browsers cache extension scripts hard, so "I updated it and nothing
    changed" is answered by this line before anything else. */
-const H3_BUILD = "1.5.6 \u00b7 2026-12-18";
+const H3_BUILD = "1.5.7 \u00b7 2026-12-18";
 console.log(`[H3 Studio] build ${H3_BUILD}`);
 
 /* Keep the studio overlay on the node's width. A stored width that is not

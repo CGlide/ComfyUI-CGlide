@@ -34,9 +34,9 @@ import uuid
 from pathlib import Path
 
 try:
-    from .csglide_paths import safe_path, safe_subdir
+    from .csglide_paths import public_error, public_text, safe_path, safe_subdir
 except ImportError:  # loaded outside the package (tests)
-    from csglide_paths import safe_path, safe_subdir
+    from csglide_paths import public_error, public_text, safe_path, safe_subdir
 
 import folder_paths
 
@@ -303,7 +303,7 @@ async def _route_info(request):
         path = _resolve_source(request.query.get("file", ""))
         return web.json_response(await asyncio.to_thread(_info, path))
     except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response({"error": public_error(exc, "DLSS5 info")}, status=400)
 
 
 @routes.get("/csglide_dlss5/frame")
@@ -330,7 +330,7 @@ async def _route_frame(request):
         return web.Response(body=data, content_type="image/jpeg",
                             headers={"Cache-Control": "no-store"})
     except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response({"error": public_error(exc, "DLSS5 frame")}, status=400)
 
 
 # ---------------------------------------------------------- chunked upload
@@ -408,7 +408,7 @@ async def _route_upload_chunk(request):
         return web.json_response({"name": target.name, "subfolder": UPLOAD_SUBFOLDER,
                                   "type": "input"})
     except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response({"error": public_error(exc, "DLSS5 upload")}, status=400)
 
 
 @routes.post("/csglide_dlss5/preview")
@@ -430,7 +430,7 @@ async def _route_preview(request):
             {"error": f"The DLSS5 Settings node is missing {exc}. Connect a DLSS5 Settings node directly."},
             status=400)
     except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=500)
+        return web.json_response({"error": public_error(exc, "DLSS5 preview")}, status=500)
     finally:
         _PREVIEW_LOCK.release()
 
@@ -513,7 +513,7 @@ class CSGlideDLSS5:
         path, frames = values[0], int(values[1])
         if name_from_source:
             path = _rename_like_source(Path(str(path)), source, filename_prefix)
-        return {"ui": {"glide_dlss5_done": [{"path": str(path), "frames": frames}]},
+        return {"ui": {"glide_dlss5_done": [{"path": public_text(path), "frames": frames}]},
                 "result": (str(path), frames)}
 
 

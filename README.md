@@ -254,23 +254,26 @@ videos.
 
 ## Song mode
 
-One song for the whole project. Each clip locks its own window of it into the
-audio half of the latent, so H3 animates against the **real** song — the
-drummer hits on the beat — instead of making up its own music.
+One audio track for the whole project: a song, but also a voice-over or the speech
+of a talking avatar. Each clip locks its own window of it into the
+audio half of the latent, so H3 animates against the **real** sound — the
+drummer hits on the beat, the lips follow the words — instead of making up its own.
 
 **Setup:**
 
-1. Project panel → **Song** → **Add song…** (or drop an audio file on it).
+1. Project panel → **Audio / Song** → **Add audio / song…** (or drop an audio file on it).
 2. `from` — where in the song the project starts. `hold` — how hard it's
    locked (1 = exactly).
 3. Want the whole song covered? Pick a clip length and hit **Lay out clips**.
-   It builds one linked chain long enough for the song.
+   It builds one linked chain long enough for the track. Lengths go from 10s to
+   30s. H3 was trained up to 15s, so keep 20s and more for low resolution — I use
+   it for a small picture-in-picture avatar and it holds.
 4. Render **whole project**.
 
 The window each clip gets follows the links — a linked clip gives its 22
 overlap frames back, so the song lands on the same frames as the picture
 across every join. **lock** off keeps the song in the project but renders
-without it. **× Remove song** takes it out.
+without it. **× Remove audio** takes it out.
 
 Wire `locked_audio` from H3 Studio into Glide Join: it splices the original
 song samples back in, so the final file has the real track, not the VAE's copy

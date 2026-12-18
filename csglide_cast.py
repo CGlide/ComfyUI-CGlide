@@ -25,9 +25,11 @@ from PIL import Image, ImageOps
 import folder_paths
 
 try:
-    from .csglide_paths import PathRefused, clean_text, is_absolute_text, safe_path
+    from .csglide_paths import (PathRefused, clean_text, is_absolute_text,
+                                public_error, public_text, safe_join, safe_path)
 except ImportError:  # loaded outside the package (tests)
-    from csglide_paths import PathRefused, clean_text, is_absolute_text, safe_path
+    from csglide_paths import (PathRefused, clean_text, is_absolute_text,
+                                public_error, public_text, safe_join, safe_path)
 import nodes
 import comfy.model_management
 import comfy.nested_tensor
@@ -246,10 +248,8 @@ def _render_path(org, ext=None):
     except Exception:
         return None
     name = org["name"] if ext is None else os.path.splitext(org["name"])[0] + ext
-    path = os.path.join(root, org["subfolder"], name)
-    if not _inside_dir(root, path) or not os.path.isfile(path):
-        return None
-    return os.path.realpath(path)
+    path = safe_join(root, org["subfolder"], name)
+    return path if path and os.path.isfile(path) else None
 
 
 _RENDER_EXT = (".mkv", ".mp4", ".mov", ".webm")
@@ -279,8 +279,8 @@ def _latest_for_clip(c, derope=False):
         root = folder_paths.get_output_directory()
     except Exception:
         return None
-    folder = os.path.realpath(os.path.join(root, sub))
-    if not _inside_dir(root, folder) or not os.path.isdir(folder):
+    folder = safe_join(root, sub)
+    if not folder or not os.path.isdir(folder):
         return None
     up = c.get("up")
     skip = os.path.basename(up["name"]) if isinstance(up, dict) and isinstance(up.get("name"), str) else ""
@@ -452,9 +452,10 @@ def _find_latent_sidecar(cont):
         try:
             root = (folder_paths.get_temp_directory() if org["type"] == "temp"
                     else folder_paths.get_output_directory())
-            path = os.path.join(root, org["subfolder"],
-                                os.path.splitext(org["name"])[0] + LATENT_SIDECAR)
-            cands.append((root, path))
+            path = safe_join(root, org["subfolder"],
+                             os.path.splitext(org["name"])[0] + LATENT_SIDECAR)
+            if path:
+                cands.append((root, path))
         except Exception:
             pass
     local = _resolve_asset(cont.get("file"))
@@ -490,10 +491,10 @@ def project_latents(picks, limit=512):
                     else folder_paths.get_output_directory())
         except Exception:
             continue
-        folder = os.path.realpath(os.path.join(root, org["subfolder"]))
-        if not _inside_dir(root, folder) or not os.path.isdir(folder):
+        folder = safe_join(root, org["subfolder"])
+        if not folder or not os.path.isdir(folder):
             continue
-        if org["subfolder"].strip("/\\"):
+        if folder != os.path.realpath(root):
             names = [n for n in os.listdir(folder) if n.endswith(LATENT_SIDECAR)]
         else:
             names = [os.path.splitext(os.path.basename(org["name"]))[0] + LATENT_SIDECAR]
@@ -1395,7 +1396,7 @@ try:
         try:
             res = await asyncio.get_running_loop().run_in_executor(None, scan)
         except Exception as exc:
-            return _web.json_response({"error": str(exc)}, status=500)
+            return _web.json_response({"error": public_error(exc, "latent_status")}, status=500)
         return _web.json_response({"status": res})
 
     @_PromptServer.instance.routes.post("/cglide/assemble")
@@ -1468,8 +1469,8 @@ try:
             res = await asyncio.get_running_loop().run_in_executor(None, work)
         except Exception as exc:
             print("[Assemble] failed: %s" % exc)
-            report({"stage": "error", "error": str(exc).split("\n")[0][:300]})
-            return _web.json_response({"error": str(exc)}, status=500)
+            report({"stage": "error", "error": public_text(exc).split("\n")[0][:300]})
+            return _web.json_response({"error": public_text(exc)}, status=500)
         report({"stage": "done", "done": res.get("frames", 0), "total": res.get("frames", 0),
                 "seconds": res.get("seconds", 0), "name": res.get("name", ""),
                 "clips": len(res.get("segments") or [])})
@@ -1529,7 +1530,7 @@ try:
         try:
             res = await asyncio.get_running_loop().run_in_executor(None, scan)
         except Exception as exc:
-            return _web.json_response({"error": str(exc)}, status=500)
+            return _web.json_response({"error": public_error(exc, "clip_takes")}, status=500)
         return _web.json_response({"takes": res})
 
     @_PromptServer.instance.routes.post("/cglide/delete_take")
@@ -1593,7 +1594,7 @@ try:
         try:
             res = await asyncio.get_running_loop().run_in_executor(None, wipe)
         except OSError as exc:
-            return _web.json_response({"error": str(exc)}, status=500)
+            return _web.json_response({"error": public_error(exc, "delete_take")}, status=500)
         if res is None:
             return _web.json_response({"error": "take file not found"}, status=404)
         if isinstance(res, str):
@@ -1615,7 +1616,7 @@ try:
         except PathRefused as exc:
             return _web.json_response({"error": str(exc)}, status=403)
         except Exception as exc:
-            return _web.json_response({"error": str(exc)}, status=500)
+            return _web.json_response({"error": public_error(exc, "pick_span")}, status=500)
         if got is None:
             return _web.json_response({"ok": False})
         return _web.json_response({
@@ -1958,7 +1959,7 @@ class CSGlideCast:
         if not song and not placed:
             return latent, self._silence()
         if audio_vae is None:
-            raise ValueError("H3 Studio: held audio (the song or timeline audio) needs "
+            raise ValueError("H3 Studio: held audio (the project audio or timeline audio) needs "
                              "the audio VAE connected (minimax_h3_audio_vae_fp32).")
 
         video, audio = latent["samples"].unbind()

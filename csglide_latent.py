@@ -20,21 +20,17 @@ import comfy.model_management
 import comfy.nested_tensor
 import folder_paths
 
+try:
+    from .csglide_paths import safe_join
+except ImportError:
+    from csglide_paths import safe_join
+
 FULL_SIDECAR = ".h3full"
 LIST_LIMIT = 500          # newest first; an output folder can hold thousands
 
 
 def _output_root():
     return os.path.realpath(folder_paths.get_output_directory())
-
-
-def _inside(root, target):
-    root = os.path.normcase(os.path.realpath(root))
-    target = os.path.normcase(os.path.realpath(target))
-    try:
-        return os.path.commonpath([root, target]) == root
-    except ValueError:
-        return False
 
 
 def _list_full_latents():
@@ -59,11 +55,8 @@ def _resolve(rel):
     The value comes from the client, so it is checked, never trusted."""
     if not isinstance(rel, str) or not rel.endswith(FULL_SIDECAR):
         return None
-    root = _output_root()
-    path = os.path.realpath(os.path.join(root, rel))
-    if not _inside(root, path) or not os.path.isfile(path):
-        return None
-    return path
+    path = safe_join(_output_root(), rel)
+    return path if path and os.path.isfile(path) else None
 
 
 def _pictures(latent_t):

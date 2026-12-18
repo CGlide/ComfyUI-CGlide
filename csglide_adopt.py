@@ -43,6 +43,11 @@ try:
 except ImportError:
     import csglide_run as _run
 
+try:
+    from .csglide_paths import public_error, safe_join
+except ImportError:
+    from csglide_paths import public_error, safe_join
+
 # Same folder the node's own uploads go to. Lowercase deliberately: ComfyUI on
 # Linux is case-sensitive and a stray capital splits the folder in two.
 ASSET_SUBFOLDER = "cglide"
@@ -78,20 +83,6 @@ def _root_for(kind: str) -> str:
     if kind == "temp":
         return folder_paths.get_temp_directory()
     return folder_paths.get_output_directory()
-
-
-def _resolve_inside(root: str, *parts: str) -> str | None:
-    """Join under ``root`` and refuse anything that escapes it.
-
-    ``subfolder`` and ``filename`` arrive from the browser, so a request could
-    ask for ``../../../etc/passwd``. Resolving symlinks and comparing prefixes
-    is the only check that survives ``..`` mixed with links.
-    """
-    candidate = os.path.realpath(os.path.join(root, *parts))
-    root = os.path.realpath(root)
-    if candidate != root and not candidate.startswith(root + os.sep):
-        return None
-    return candidate
 
 
 def _unique_path(directory: str, name: str) -> str:
@@ -179,7 +170,7 @@ def _probe_via_ffmpeg(path: str, out: dict) -> None:
         return
     try:
         # `path` can originate in a request. It is resolved against
-        # ComfyUI's own root by _resolve_inside() before reaching here, and
+        # ComfyUI's own root by safe_join() before reaching here, and
         # csglide_run passes it as a single argv element with no shell, so
         # it is a filename to ffmpeg and cannot become a command.
         err = _run.run(exe, ["-hide_banner", "-i", path], timeout=20).stderr
@@ -296,7 +287,7 @@ async def _recent_outputs(request: web.Request) -> web.Response:
     try:
         found = await asyncio.get_running_loop().run_in_executor(None, scan)
     except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=500)
+        return web.json_response({"error": public_error(exc, "recent_outputs")}, status=500)
 
     found.sort(key=lambda item: item["mtime"], reverse=True)
     found = found[:limit]
@@ -309,7 +300,7 @@ async def _recent_outputs(request: web.Request) -> web.Response:
 
         def probe_all():
             for item in found:
-                path = _resolve_inside(root_dir, item["subfolder"], item["name"])
+                path = safe_join(root_dir, item["subfolder"], item["name"])
                 if path:
                     item.update(_probe(path))
             return found
@@ -365,13 +356,13 @@ async def _probe_file(request: web.Request) -> web.Response:
     if not filename:
         return web.json_response({"error": "filename is required"}, status=400)
     root = _root_for(request.query.get("type", "input"))
-    path = _resolve_inside(root, request.query.get("subfolder", ""), filename)
+    path = safe_join(root, request.query.get("subfolder", ""), filename)
     if not path or not os.path.isfile(path):
         return web.json_response({"error": "file not found"}, status=404)
     try:
         info = await asyncio.get_running_loop().run_in_executor(None, _probe, path)
     except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=500)
+        return web.json_response({"error": public_error(exc, "probe")}, status=500)
     return web.json_response(info)
 
 
@@ -423,7 +414,7 @@ async def _adopt_output(request: web.Request) -> web.Response:
         return web.json_response({"error": "filename is required"}, status=400)
 
     root = _root_for(data.get("type", "output"))
-    src = _resolve_inside(root, subfolder, filename)
+    src = safe_join(root, subfolder, filename)
     if not src or not os.path.isfile(src):
         # Not where we were told. Look for it by name before giving up -- see
         # _find_by_name for why the reported folder can be wrong.
@@ -450,7 +441,7 @@ async def _adopt_output(request: web.Request) -> web.Response:
             await loop.run_in_executor(None, shutil.copy2, src, dest)
         info = await loop.run_in_executor(None, _probe, dest)
     except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=500)
+        return web.json_response({"error": public_error(exc, "adopt_output")}, status=500)
 
     print(f"[H3 Studio] adopted {os.path.basename(src)} "
           f"-> input/{ASSET_SUBFOLDER}/{os.path.basename(dest)}"
