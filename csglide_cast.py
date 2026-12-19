@@ -437,6 +437,19 @@ def _upscale_workflow(prompt, uid):
     return up
 
 
+# Same scene as the first clip? The held picture against the closest one there:
+# latent mse, and likeness (cosine) without the colours. Measured on 47 tails:
+# one scene 0.11-0.67 and 0.32-0.88, another place 0.73-1.49 and 0.04-0.35, and
+# none of those passed both.
+CLEAN_LOOK_MAX = 0.75
+CLEAN_LOOK_ALIKE = 0.25
+# How much of the held tail H3 may redraw, unless the panel says: 0 pins it.
+# Seven talking clips, face detail in the last one: 7.6 pinned, 7.0 at 0.4, 6.9
+# at 0.6, 6.1 at 0.8 (first clip 6.2). The background is redrawn too, and at 0.8
+# every join showed it, so a moving scene wants less.
+CLEAN_HOLD = 0.6
+
+
 def _clean_look(org, held):
     """CLEAN START: the held tail with the look of the chain's first clip.
 
@@ -447,17 +460,20 @@ def _clean_look(org, held):
     opening shot says nothing about a close-up). All of the tail, up to the
     join: H3 follows its last frames most, and fading the correction out before
     them brought the drift back. Only the mean: matching the spread as well
-    decoded blotchy and left the skin paler.
+    decoded blotchy and left the skin paler. Only within one scene: a dark
+    jungle pulled to the colours of a desert came out with a grid over it.
 
     The tail is then only there to steer H3. Glide Join shows the previous
-    clip's own frames for it and eases the level over after the seam.
+    clip's own frames for it and eases the level over after the seam. That also
+    leaves room to hold it softer (CLEAN_HOLD), so H3 redraws the skin and not
+    just copies it. Returns None where the plain hold has to do.
     Holding on to the first clip is the idea of roycho87's Geiru Context Suite.
     """
     path = _render_path(org, FULL_SIDECAR)
     if path is None:
         print("[H3 Studio] clean start: no full latent (.h3full) for %s - plain "
               "latent hold" % org["name"])
-        return held
+        return None
     from safetensors.torch import load_file
     first = load_file(path)["video"].to(held)
     k = held.shape[2]
@@ -465,10 +481,18 @@ def _clean_look(org, held):
         print("[H3 Studio] clean start: %s is %dx%d latent, this clip is %dx%d - "
               "plain latent hold" % (org["name"], first.shape[4], first.shape[3],
                                      held.shape[4], held.shape[3]))
-        return held
+        return None
     # the first latent frame of every 17 pictures holds ONE picture, like the
     # first held one, so only those compare
-    near = int(((first[:, :, ::5] - held[:1, :, :1]) ** 2).mean((0, 1, 3, 4)).argmin())
+    dist = ((first[:, :, ::5] - held[:1, :, :1]) ** 2).mean((0, 1, 3, 4))
+    near = int(dist.argmin())
+    a, b = (x - x.mean((3, 4), keepdim=True)
+            for x in (first[:, :, near * 5:near * 5 + 1], held[:1, :, :1]))
+    alike = torch.cosine_similarity(a.flatten(), b.flatten(), dim=0)
+    if dist[near] > CLEAN_LOOK_MAX or alike < CLEAN_LOOK_ALIKE:
+        print("[H3 Studio] clean start: another scene than %s (distance %.2f, "
+              "likeness %.2f) - plain latent hold" % (org["name"], dist[near], alike))
+        return None
     at = min(near * 5, first.shape[2] - k)
     dims = (2, 3, 4)
     look = first[:, :, at:at + k]
@@ -1018,6 +1042,7 @@ def parse_h3_data(raw):
         # CLEAN START: the render of the chain's first clip, on linked clips
         # only. See _clean_look. Glide Join reads it too (_clean_start_on).
         "clean_start": _clean_origin(data.get("clean_start")),
+        "clean_hold": max(0.0, min(0.9, float(data.get("clean_hold", CLEAN_HOLD)))),
         # UPSCALE PASS: build this clip from its saved full latent (.h3full,
         # next to its draft render) instead of an empty one, and hand Glide
         # Join the previous clip's UPSCALED render. Sent by the panel only
@@ -2256,10 +2281,15 @@ class CSGlideCast:
         new_video = video.clone()
         new_video[:, :, :k] = pv[:, :, -k:].to(device=video.device, dtype=video.dtype) \
             .expand(video.shape[0], -1, -1, -1, -1)
-        if cfg.get("clean_start"):
-            new_video[:, :, :k] = _clean_look(cfg["clean_start"], new_video[:, :, :k])
         v_mask = torch.ones_like(video)
         v_mask[:, :, :k] = 0.0
+        soft = 0.0
+        if cfg.get("clean_start"):
+            look = _clean_look(cfg["clean_start"], new_video[:, :, :k])
+            if look is not None:
+                new_video[:, :, :k] = look
+                soft = cfg["clean_hold"]
+                v_mask[:, :, :k] = soft
 
         # audio: keep any lock already on it (the song), otherwise hold the
         # previous clip's own sound over the same span when its sound is on
@@ -2292,11 +2322,12 @@ class CSGlideCast:
         # for it any more.
         preview = None
 
-        print("[H3 Studio] latent hold: %d latent frames (%d pictures) from %s%s, "
+        print("[H3 Studio] latent hold: %d latent frames (%d pictures) from %s%s%s, "
               "overlap %d"
               % (k, n, os.path.basename(side),
                  ", sound held %.2fs" % (held_audio / float(AUDIO_LATENT_FPS))
-                 if held_audio else "", n))
+                 if held_audio else "",
+                 ", soft %d%%" % round(soft * 100) if soft else "", n))
         return out, n, preview
 
     def _continuation(self, cfg, vae, audio_vae, latent, width, height, frame_count):

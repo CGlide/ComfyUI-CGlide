@@ -34,8 +34,10 @@ import numpy as np
 import torch
 
 try:
+    from .csglide_cast import FULL_SIDECAR, _clean_origin, _render_path
     from .csglide_paths import PathRefused, safe_path
 except ImportError:  # loaded outside the package (tests)
+    from csglide_cast import FULL_SIDECAR, _clean_origin, _render_path
     from csglide_paths import PathRefused, safe_path
 
 try:
@@ -403,12 +405,14 @@ def _ease_off(gains, offs, ov):
 
 
 def _clean_start_on(prompt, uid):
-    """Did the H3 Studio wired into overlap_frames send a clean start?"""
+    """Did the H3 Studio wired into overlap_frames use a clean start? Without
+    the first clip's full latent it falls back to the plain latent hold."""
     try:
         link = prompt[str(uid)]["inputs"]["overlap_frames"]
-        return bool(json.loads(prompt[str(link[0])]["inputs"]["h3_data"]).get("clean_start"))
+        org = json.loads(prompt[str(link[0])]["inputs"]["h3_data"]).get("clean_start")
     except (KeyError, TypeError, ValueError, AttributeError):
         return False
+    return _render_path(_clean_origin(org), FULL_SIDECAR) is not None
 
 
 def _scurve(n):

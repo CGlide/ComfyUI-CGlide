@@ -2287,10 +2287,12 @@ function buildUI(node) {
     return i;
   };
 
-  /* CLEAN START. Off unless ticked: hands every link the render of the first
+  /* CLEAN START. On unless unticked: hands every link the render of the first
      clip of its chain, so the held tail gets that clip's look back and the
      drift does not add up link after link. Glide Join reads it as well. */
-  const cleanStartOn = () => node.properties.gcast_clean_start === true;
+  const cleanStartOn = () => node.properties.gcast_clean_start !== false;
+  /* how much of the held frames H3 may redraw, 0 = locked */
+  const cleanHold = () => node.properties.gcast_clean_hold ?? 0.6;
   function cleanStartMeta() {
     const p = node.properties && node.properties.gcast_project;
     if (!cleanStartOn() || !latentHoldOn() || !p || !Array.isArray(p.shots) || !p.shots[p.idx]) return null;
@@ -2544,6 +2546,7 @@ function buildUI(node) {
         /* node-level, like "+ look": Render all clears and refills CONTINUE
            FROM on every link, so a flag kept in the slot would not survive */
         cont_latent: latentHoldOn(), clean_start: cleanStartMeta(),
+        clean_hold: cleanHold(),
         upscale: upscaleMeta(), derope: deropeMeta(),
         save_latent: upscaleOn() ? "tail" : saveLatentMode(),
         free_vram: freeVramOn() }));
@@ -4858,15 +4861,28 @@ function buildUI(node) {
       cb4.checked = cleanStartOn();
       cb4.disabled = !latentHoldOn();
       lab4.style.opacity = cb4.disabled ? "0.45" : "";
-      cb4.onchange = () => { node.properties.gcast_clean_start = cb4.checked; commit(); };
-      lab4.append(cb4, el("span", null, "clean start (less drift)"));
+      const selHold = makeSelect(node, "Soft hold: how much H3 may redraw the held frames. "
+        + "Higher keeps the face cleaner, but the background is redrawn too and can "
+        + "show at the join. Go lower for a moving scene.");
+      selHold.setOptions([0, 0.2, 0.4, 0.5, 0.6, 0.7, 0.8].map((v) => ({
+        label: Math.round(v * 100) + "%", value: v,
+        note: { 0: "locked", 0.4: "moving scene", 0.6: "default" }[v] || "" })));
+      selHold.value = cleanHold();
+      selHold.disabled = cb4.disabled || !cb4.checked;
+      selHold.onchange = (v) => { node.properties.gcast_clean_hold = v; commit(); };
+      cb4.onchange = () => {
+        node.properties.gcast_clean_start = cb4.checked;
+        selHold.disabled = !cb4.checked;
+        commit();
+      };
+      lab4.append(cb4, el("span", null, "clean start (less drift)"), selHold.el);
       lab4.onpointerdown = (e) => e.stopPropagation();
       lab4.title = "Give the held frames the look of the chain's first clip again "
                  + "before H3 continues from them, so brightness, colour and sharpness "
                  + "do not climb link after link. Works from the third clip on. Needs "
                  + "latent hold, the first clip's full latent, and match_levels on in "
-                 + "Glide Join. For long chains in one scene: if the place or the "
-                 + "light changes along the way, leave it off.";
+                 + "Glide Join. Skipped by itself when the scene is no longer the "
+                 + "first clip's.";
       card.append(lab4);
     }
 
