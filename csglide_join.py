@@ -56,7 +56,7 @@ OUTPUT_MODES = ["film", "clip"]
 JOIN_MARK = "[cglide-join]"
 FIT_SIZE = 48          # frames are averaged to this before fitting
 ALIGN_SEARCH = 2       # frames either way when checking correspondence
-EASE_FRAMES = 96       # clean start: frames the correction takes to leave (48 showed as a shift)
+EASE_FRAMES = 48       # clean start: frames the correction takes to leave
 
 
 # --------------------------------------------------------------------------
