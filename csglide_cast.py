@@ -448,6 +448,11 @@ CLEAN_LOOK_ALIKE = 0.25
 # at 0.6, 6.1 at 0.8 (first clip 6.2). The background is redrawn too, and at 0.8
 # every join showed it, so a moving scene wants less.
 CLEAN_HOLD = 0.6
+# The sampler mixes the held latent back in by (1 - mask) at every step, so a
+# soft hold that stopped dead at the last held frame left that mix as a jump in
+# colour and framing there (5.7 against 1.6 a frame at 0.8). It fades out over
+# this many latent frames instead.
+HOLD_FADE = 3
 
 
 def _clean_look(orgs, held):
@@ -2303,6 +2308,8 @@ class CSGlideCast:
                 new_video[:, :, :k] = look
                 soft = cfg["clean_hold"]
                 v_mask[:, :, :k] = soft
+                for j in range(1, min(HOLD_FADE, k - 1) + 1 if soft else 0):
+                    v_mask[:, :, k - j] = soft + (1.0 - soft) * (HOLD_FADE + 1 - j) / (HOLD_FADE + 1)
 
         # audio: keep any lock already on it (the song), otherwise hold the
         # previous clip's own sound over the same span when its sound is on
