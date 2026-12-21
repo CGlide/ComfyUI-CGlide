@@ -56,7 +56,7 @@ OUTPUT_MODES = ["film", "clip"]
 JOIN_MARK = "[cglide-join]"
 FIT_SIZE = 48          # frames are averaged to this before fitting
 ALIGN_SEARCH = 2       # frames either way when checking correspondence
-EASE_FRAMES = 48       # clean start: frames the correction takes to leave
+EASE_FRAMES = 96       # clean start: frames the correction takes to leave (48 showed as a shift)
 
 
 # --------------------------------------------------------------------------
@@ -406,13 +406,15 @@ def _ease_off(gains, offs, ov):
 
 def _clean_start_on(prompt, uid):
     """Did the H3 Studio wired into overlap_frames use a clean start? Without
-    the first clip's full latent it falls back to the plain latent hold."""
+    a full latent of any of the chain's clips it falls back to the plain
+    latent hold."""
     try:
         link = prompt[str(uid)]["inputs"]["overlap_frames"]
-        org = json.loads(prompt[str(link[0])]["inputs"]["h3_data"]).get("clean_start")
+        orgs = json.loads(prompt[str(link[0])]["inputs"]["h3_data"]).get("clean_start")
     except (KeyError, TypeError, ValueError, AttributeError):
         return False
-    return _render_path(_clean_origin(org), FULL_SIDECAR) is not None
+    return isinstance(orgs, list) and any(
+        _render_path(_clean_origin(o), FULL_SIDECAR) is not None for o in orgs)
 
 
 def _scurve(n):
@@ -570,8 +572,12 @@ class CSGlideJoin:
 
         if ease:
             # the recoloured overlap is there to steer H3 and decodes blotchy:
-            # show the source's own frames of it
-            ext = torch.cat([src[-ov:], ext[ov:]], dim=0)
+            # show the source's own frames of it, handing over to the
+            # continuation across the overlap. A soft hold lets H3 redraw the
+            # held frames, so switching straight to them at the overlap's end
+            # popped (framing, sharpness and colour in one frame).
+            w = _scurve(ov).view(-1, 1, 1, 1).to(ext.dtype)
+            ext = torch.cat([src[-ov:] * (1.0 - w) + ext[:ov] * w, ext[ov:]], dim=0)
 
         if mode == "hard_cut":
             return torch.cat([src, ext[ov:]], dim=0)

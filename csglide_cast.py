@@ -450,8 +450,22 @@ CLEAN_LOOK_ALIKE = 0.25
 CLEAN_HOLD = 0.6
 
 
-def _clean_look(org, held):
-    """CLEAN START: the held tail with the look of the chain's first clip.
+def _clean_look(orgs, held):
+    """CLEAN START: the held tail with the look of the first of the chain's
+    clips (first clip first) that is the same scene, or None for the plain
+    hold. A desk opening before a green screen used to leave every green
+    link with no anchor at all, and the drift came back."""
+    for org in orgs:
+        look = _look_of(org, held)
+        if look is not None:
+            return look
+    print("[H3 Studio] clean start: no clip of the chain matches - plain latent hold")
+    return None
+
+
+def _look_of(org, held):
+    """The held tail with the look of one clip, or None when that clip has no
+    full latent or is another scene.
 
     The held tail is bit exact, but H3 still answers it a little brighter, more
     saturated and crunchier, and the next link holds that: +25% brightness over
@@ -471,16 +485,14 @@ def _clean_look(org, held):
     """
     path = _render_path(org, FULL_SIDECAR)
     if path is None:
-        print("[H3 Studio] clean start: no full latent (.h3full) for %s - plain "
-              "latent hold" % org["name"])
+        print("[H3 Studio] clean start: no full latent (.h3full) for %s" % org["name"])
         return None
     from safetensors.torch import load_file
     first = load_file(path)["video"].to(held)
     k = held.shape[2]
     if first.shape[3:] != held.shape[3:] or first.shape[2] < k:
-        print("[H3 Studio] clean start: %s is %dx%d latent, this clip is %dx%d - "
-              "plain latent hold" % (org["name"], first.shape[4], first.shape[3],
-                                     held.shape[4], held.shape[3]))
+        print("[H3 Studio] clean start: %s is %dx%d latent, this clip is %dx%d"
+              % (org["name"], first.shape[4], first.shape[3], held.shape[4], held.shape[3]))
         return None
     # the first latent frame of every 17 pictures holds ONE picture, like the
     # first held one, so only those compare
@@ -491,7 +503,7 @@ def _clean_look(org, held):
     alike = torch.cosine_similarity(a.flatten(), b.flatten(), dim=0)
     if dist[near] > CLEAN_LOOK_MAX or alike < CLEAN_LOOK_ALIKE:
         print("[H3 Studio] clean start: another scene than %s (distance %.2f, "
-              "likeness %.2f) - plain latent hold" % (org["name"], dist[near], alike))
+              "likeness %.2f)" % (org["name"], dist[near], alike))
         return None
     at = min(near * 5, first.shape[2] - k)
     dims = (2, 3, 4)
@@ -1039,9 +1051,10 @@ def parse_h3_data(raw):
         # of a re-encoded guide. A node setting, sent at the top of h3_data
         # because Render all clears and refills `cont` on every link.
         "cont_latent": bool(data.get("cont_latent")),
-        # CLEAN START: the render of the chain's first clip, on linked clips
+        # CLEAN START: the renders of the chain's clips, first clip first, on linked clips
         # only. See _clean_look. Glide Join reads it too (_clean_start_on).
-        "clean_start": _clean_origin(data.get("clean_start")),
+        "clean_start": [o for o in map(_clean_origin, data.get("clean_start")
+                                       if isinstance(data.get("clean_start"), list) else []) if o],
         "clean_hold": max(0.0, min(0.9, float(data.get("clean_hold", CLEAN_HOLD)))),
         # UPSCALE PASS: build this clip from its saved full latent (.h3full,
         # next to its draft render) instead of an empty one, and hand Glide

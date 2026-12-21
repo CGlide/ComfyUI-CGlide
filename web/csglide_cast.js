@@ -875,7 +875,10 @@ const CSS = `
 .gcast-idbanner .txt { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
   white-space:nowrap;
   font-family:"Bahnschrift","DIN Alternate","Oswald",Impact,ui-sans-serif,system-ui,sans-serif;
-  font-size:21px; font-weight:800; letter-spacing:.2em;
+  font-size:36px; font-weight:800; letter-spacing:.2em;
+  /* all caps: trim the line box to the cap height, or the empty descender
+     room pushes the letters above the bar's middle */
+  line-height:1; text-box:trim-both cap alphabetic;
   color:color-mix(in srgb, var(--h3-accent) 70%, #fff);
   text-shadow:0 0 4px color-mix(in srgb, var(--h3-accent) 90%, transparent),
               0 0 14px color-mix(in srgb, var(--h3-accent) 55%, transparent),
@@ -955,6 +958,7 @@ const CSS = `
 .gcast-btn.tiny[disabled] { opacity:.35; cursor:default; }
 .gcast-btn.tiny[disabled]:hover { border-color:var(--h3-line); color:var(--h3-dim); }
 .gcast-btn.tiny.done { border-color:#a97bff; color:#c9aeff; }
+.gcast-chk.resall { font-size:10.5px; white-space:nowrap; }
 /* UPSCALE TO: the target of the upscale pass, in the refine wire orange so it
    reads as belonging to the second pass, not the draft */
 .gcast-label.up { color:#FFA931; white-space:nowrap; }
@@ -2287,17 +2291,26 @@ function buildUI(node) {
     return i;
   };
 
-  /* CLEAN START. On unless unticked: hands every link the render of the first
-     clip of its chain, so the held tail gets that clip's look back and the
-     drift does not add up link after link. Glide Join reads it as well. */
+  /* CLEAN START. On unless unticked: hands every link the renders of its
+     chain's clips, first clip first, so the held tail gets the look of the
+     first one that is the same scene and the drift does not add up link after
+     link. A desk opening before a green screen then leaves clip 2 as the
+     anchor, not nothing. The held clip itself only counts when it is the
+     chain's first. Glide Join reads it as well. */
   const cleanStartOn = () => node.properties.gcast_clean_start !== false;
   /* how much of the held frames H3 may redraw, 0 = locked */
   const cleanHold = () => node.properties.gcast_clean_hold ?? 0.6;
   function cleanStartMeta() {
     const p = node.properties && node.properties.gcast_project;
     if (!cleanStartOn() || !latentHoldOn() || !p || !Array.isArray(p.shots) || !p.shots[p.idx]) return null;
-    const c = chainStart(p, p.idx);
-    return c < p.idx ? pickOf(p.shots[c].lastOut) : null;
+    const i = p.idx, c = chainStart(p, i);
+    if (c >= i) return null;
+    const out = [];
+    for (let k = c; k <= Math.max(c, i - 2); k++) {
+      const o = pickOf(p.shots[k].lastOut);
+      if (o) out.push(o);
+    }
+    return out.length ? out : null;
   }
 
   function upscaleMeta() {
@@ -2765,7 +2778,15 @@ function buildUI(node) {
      wrong once and shows up as a resolution change mid-project. */
   const bAllRes = el("button", "gcast-btn tiny", "all clips");
   bAllRes.title = "Give every clip in this project this canvas size and this upscale size";
-  canvasCtl2.append(inW, el("span", "gcast-read", "×"), inH, bAllRes);
+  /* ...or keep doing it: ticked, every canvas change lands in every clip */
+  const resAllLabel = el("label", "gcast-chk resall");
+  const cbResAll = el("input"); cbResAll.type = "checkbox";
+  cbResAll.checked = !!node.properties.gcast_res_all;
+  resAllLabel.append(cbResAll, el("span", null, "always"));
+  resAllLabel.title = "Ticked, every canvas size change lands in every clip of this project";
+  resAllLabel.onpointerdown = (e) => e.stopPropagation();
+  cbResAll.onchange = () => { node.properties.gcast_res_all = cbResAll.checked; };
+  canvasCtl2.append(inW, el("span", "gcast-read", "×"), inH, bAllRes, resAllLabel);
   cCanvas.append(canvasCtl2);
   const canvasNote = el("div", "gcast-read");
   cCanvas.append(canvasCtl);
@@ -2816,7 +2837,7 @@ function buildUI(node) {
   let upCustom = false;           /* keeps the W x H fields open while typing */
   const canvasFoot = el("div", "gcast-cfoot");
   canvasFoot.append(canvasNote, inUW, upX, inUH, upLabel, selUp.el);
-  cCanvas.append(canvasFoot);
+  cCanvas.append(el("div", "gcast-dersep"), canvasFoot);
   const UP_HEIGHTS = [[720, "720p"], [900, "900p"], [1080, "1080p"], [1440, "1440p"], [2160, "4K"]];
   const upPresets = () => {
     /* The family's NOMINAL ratio, not the canvas's exact one: 1344x768 is
@@ -2979,7 +3000,17 @@ function buildUI(node) {
   const imgGrid = el("div", "gcast-grid img");
   const vidLabel = el("div", "gcast-label", "Reference videos");
   const vidGrid = el("div", "gcast-grid med");
-  refWrap.append(imgLabel, imgGrid, el("div", null, ""), vidLabel, vidGrid);
+  /* Header row so the copy / paste-to-all icons can sit beside the label,
+     the same pair the prompt header has. Wired up next to the prompt's. */
+  const imgHead = el("div", "gcast-phead");
+  const bCopyImg = el("button", "gcast-btn ghost");
+  bCopyImg.type = "button";
+  bCopyImg.title = "Copy this clip's reference images";
+  const bPasteImgAll = el("button", "gcast-btn ghost");
+  bPasteImgAll.type = "button";
+  bPasteImgAll.title = "Paste to all clips: the copied reference images replace those of every clip";
+  imgHead.append(imgLabel, el("div", "spacer"), bCopyImg, bPasteImgAll);
+  refWrap.append(imgHead, imgGrid, el("div", null, ""), vidLabel, vidGrid);
 
   /* Audio sits OUTSIDE refWrap so it shows in both modes: in Omni it can be
      references or timeline, in First / last it is always timeline (fl2va has
@@ -3073,7 +3104,21 @@ function buildUI(node) {
   pHead.append(el("div", "gcast-label", "Prompt"));
   const bExpand = el("button", "gcast-btn ghost", "⤡ Expand");
   bExpand.title = "Give the prompt the whole node";
-  pHead.append(el("div", "spacer"), bExpand);
+  const SVG_COPY = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2">'
+    + '<rect x="4" y="4" width="6.5" height="6.5" rx="1"/><path d="M8 4V2.5a1 1 0 0 0-1-1H2.5a1 1 0 0 0-1 1V7a1 1 0 0 0 1 1H4"/></svg>';
+  const SVG_PASTEALL = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2">'
+    + '<rect x="2.5" y="2" width="7" height="9" rx="1"/><path d="M4.5 2V1h3v1"/><path d="M4.5 5.5h3M4.5 7.5h3M4.5 9.5h2"/></svg>';
+  const bCopyP = el("button", "gcast-btn ghost");
+  bCopyP.type = "button";
+  bCopyP.innerHTML = SVG_COPY;
+  bCopyP.title = "Copy this clip's prompt";
+  const bPasteAll = el("button", "gcast-btn ghost");
+  bPasteAll.type = "button";
+  bPasteAll.innerHTML = SVG_PASTEALL;
+  bCopyImg.innerHTML = SVG_COPY;
+  bPasteImgAll.innerHTML = SVG_PASTEALL;
+  bPasteAll.title = "Paste to all clips: the copied prompt replaces the prompt of every clip";
+  pHead.append(el("div", "spacer"), bCopyP, bPasteAll, bExpand);
   const chips = el("div", "gcast-chips");
   const shotbar = el("div", "gcast-shotbar");
   const gutter = el("div", "gcast-gutter");
@@ -4880,9 +4925,9 @@ function buildUI(node) {
       lab4.title = "Give the held frames the look of the chain's first clip again "
                  + "before H3 continues from them, so brightness, colour and sharpness "
                  + "do not climb link after link. Works from the third clip on. Needs "
-                 + "latent hold, the first clip's full latent, and match_levels on in "
-                 + "Glide Join. Skipped by itself when the scene is no longer the "
-                 + "first clip's.";
+                 + "latent hold, the clips' full latents, and match_levels on in "
+                 + "Glide Join. When the first clip is another scene, the next clip "
+                 + "of the chain that matches is used; skipped when none does.";
       card.append(lab4);
     }
 
@@ -4969,8 +5014,10 @@ function buildUI(node) {
       const custom = on && (!hit || upCustom);
       selUp.value = !on ? "off" : custom ? "custom" : hit.value;
       selUp.el.classList.toggle("on", on);
-      [inUW, upX, inUH].forEach((e) => { e.style.display = custom ? "" : "none"; });
-      canvasNote.style.display = custom ? "none" : "";
+      /* the W x H fields only while the upscale pass is ticked */
+      const fields = custom && upscaleOn();
+      [inUW, upX, inUH].forEach((e) => { e.style.display = fields ? "" : "none"; });
+      canvasNote.style.display = fields ? "none" : "";
       if (document.activeElement !== inUW) inUW.value = on ? uw : "";
       if (document.activeElement !== inUH) inUH.value = on ? uh : "";
       if (on) {
@@ -6298,8 +6345,31 @@ function buildUI(node) {
     if (!sh || i < 1) return;
     sh.link = !sh.link;
     if (!sh.link) dropContinuation(i);
+    linkAnchor = i;
     commit();
     tlSig = "";                           // force the strip to rebuild
+    paintTimeline(); renderShots();
+  }
+
+  /* Shift-click on a link: every seam from the last one clicked to this
+     one takes the state that last click gave it, so click the first seam,
+     Shift-click the last, and the whole run is linked (or unlinked). */
+  let linkAnchor = -1;
+  function rangeLink(i) {
+    if (run) return;
+    const p = proj();
+    const a = p.shots[linkAnchor];
+    if (linkAnchor < 1 || !a || linkAnchor === i) { toggleLink(i); return; }
+    const on = !!a.link;
+    const lo = Math.min(linkAnchor, i), hi = Math.max(linkAnchor, i);
+    for (let j = Math.max(1, lo); j <= hi; j++) {
+      const sh = p.shots[j];
+      if (!sh || !!sh.link === on) continue;
+      sh.link = on;
+      if (!on) dropContinuation(j);
+    }
+    commit();
+    tlSig = "";
     paintTimeline(); renderShots();
   }
 
@@ -6740,7 +6810,11 @@ function buildUI(node) {
         ? `${z} continues from ${a}: Render fills its CONTINUE FROM with the tail `
           + `of ${a}'s last render. Click to unlink \u2014 that CONTINUE FROM is cleared.`
         : `Link: ${z} continues from ${a}, as one take.`;
-      k.onclick = (ev) => { ev.stopPropagation(); toggleLink(b.i); };
+      k.title += " Shift-click to set every link from the last one clicked to this one.";
+      k.onclick = (ev) => {
+        ev.stopPropagation();
+        if (ev.shiftKey) rangeLink(b.i); else toggleLink(b.i);
+      };
       tlStrip.append(k);
     });
   }
@@ -7768,8 +7842,10 @@ function buildUI(node) {
                       + "(the console shows each clip)" };
     if (shotsOpen) renderShots();
     try {
+      /* timeoutMs: null - the frontend aborts any fetch after 60 s by default,
+         and a long film takes longer than that to encode */
       const r = await api.fetchApi("/cglide/assemble", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" }, timeoutMs: null,
         body: JSON.stringify({
           project: String(p.name || "").trim() || "film", clips, upscale: up,
           preset: videoPresetName(), container: String(glideVideoWidget("container") || "auto"),
@@ -10188,6 +10264,83 @@ function buildUI(node) {
     });
   }
 
+  /* Copy / paste to all clips. The copied text is kept here as well as on the
+     system clipboard: reading the clipboard back needs a permission the
+     browser may refuse, and then the button still has something to paste. */
+  let copiedPrompt = null;
+  const blip = (b, txt) => {
+    const keep = b._html || (b._html = b.innerHTML);
+    b.textContent = txt;
+    clearTimeout(b._t);
+    b._t = setTimeout(() => { b.innerHTML = keep; }, 1200);
+  };
+  bCopyP.onclick = async (e) => {
+    e.stopPropagation();
+    copiedPrompt = ta.value;
+    try { await navigator.clipboard.writeText(ta.value); } catch (_) { /* kept locally */ }
+    blip(bCopyP, "copied");
+  };
+  bPasteAll.onclick = async (e) => {
+    e.stopPropagation();
+    if (run) return;                          // the run is reading the prompts
+    let text = null;
+    try { text = await navigator.clipboard.readText(); } catch (_) { /* fall back */ }
+    if (text == null || text === "") text = copiedPrompt;
+    if (text == null || text === "") { blip(bPasteAll, "nothing copied"); return; }
+    const p = proj();
+    const n = Math.max(p.shots.length, 1);
+    if (!confirm(`H3 Studio: replace the prompt of all ${n} clip${n === 1 ? "" : "s"} `
+                 + "with the copied text?\n\nRevert brings the old prompts back.")) return;
+    snapProject("before pasting a prompt to all clips");
+    stash();
+    p.shots.forEach((sh, i) => {
+      if (!sh) return;
+      if (i === p.idx) return;
+      sh.state = sh.state || clone(st);
+      sh.state.prompt = text;
+    });
+    st.prompt = text; ta.value = text;
+    render(); commit(); renderShots();
+    tlSig = ""; paintTimeline();
+    blip(bPasteAll, `${n} clip${n === 1 ? "" : "s"}`);
+  };
+
+  /* Same pair for the reference images. Only the file names travel (that is
+     all a slot keeps); held here, since the system clipboard carries text. */
+  let copiedImgs = null;
+  bCopyImg.onclick = (e) => {
+    e.stopPropagation();
+    copiedImgs = st.slots.images.map((s) => (s && s.file) ? { file: s.file } : {});
+    const n = copiedImgs.filter((s) => s.file).length;
+    blip(bCopyImg, `${n} copied`);
+  };
+  bPasteImgAll.onclick = (e) => {
+    e.stopPropagation();
+    if (run) return;
+    if (!copiedImgs) { blip(bPasteImgAll, "nothing copied"); return; }
+    const p = proj();
+    const n = Math.max(p.shots.length, 1);
+    if (!confirm(`H3 Studio: replace the reference images of all ${n} clip${n === 1 ? "" : "s"} `
+                 + "with the copied ones?\n\nRevert brings the old ones back.")) return;
+    snapProject("before pasting reference images to all clips");
+    stash();
+    p.shots.forEach((sh, i) => {
+      if (!sh || i === p.idx) return;
+      sh.state = sh.state || clone(st);
+      sh.state.slots = sh.state.slots || {};
+      sh.state.slots.images = copiedImgs.map((s) => ({ ...s }));
+    });
+    /* the clip on screen: fill its slot objects in place, the grid holds them */
+    st.slots.images.forEach((slot, i) => {
+      clearSlot(slot);
+      const src = copiedImgs[i];
+      if (src && src.file) slot.file = src.file;
+    });
+    render(); commit(); renderShots();
+    tlSig = ""; paintTimeline();
+    blip(bPasteImgAll, `${n} clip${n === 1 ? "" : "s"}`);
+  };
+
   bExpand.onclick = () => {
     node.properties = node.properties || {};
     node.properties.gcast_prompt_big = !node.properties.gcast_prompt_big;
@@ -10584,16 +10737,25 @@ function buildUI(node) {
     const cur = findRatio(st.width, st.height);
     const rung = cur ? cur.sizes.findIndex((z) => z.w === st.width && z.h === st.height) : 0;
     const pick = fam.sizes[Math.min(Math.max(0, rung), fam.sizes.length - 1)];
-    st.width = pick.w; st.height = pick.h; render(); commit();
+    st.width = pick.w; st.height = pick.h; canvasToAll(); render(); commit();
   };
   selSize.onchange = (v) => {
     if (v === "custom") return;
     const [w, h] = v.split("x").map(Number);
-    st.width = w; st.height = h; render(); commit();
+    st.width = w; st.height = h; canvasToAll(); render(); commit();
   };
   const snap = (v) => Math.max(32, Math.round(v / 32) * 32);
-  inW.onchange = () => { st.width = snap(+inW.value || 768); render(); commit(); };
-  inH.onchange = () => { st.height = snap(+inH.value || 768); render(); commit(); };
+  inW.onchange = () => { st.width = snap(+inW.value || 768); canvasToAll(); render(); commit(); };
+  inH.onchange = () => { st.height = snap(+inH.value || 768); canvasToAll(); render(); commit(); };
+  /* the "always" tick beside "all clips": the canvas change goes to every clip */
+  function canvasToAll() {
+    if (!cbResAll.checked) return;
+    const p = proj();
+    stash();
+    for (const sh of p.shots) {
+      if (sh && sh.state) { sh.state.width = st.width; sh.state.height = st.height; }
+    }
+  }
 
   /* UPSCALE TO is one size for the whole project: Glide Join refuses to join
      two upscales of different sizes, so a clip left on the old size only
@@ -10918,7 +11080,7 @@ function buildUI(node) {
 /* Printed once on load: which build of this file the browser is running.
    Browsers cache extension scripts hard, so "I updated it and nothing
    changed" is answered by this line before anything else. */
-const H3_BUILD = "1.5.7 \u00b7 2026-12-18";
+const H3_BUILD = "1.5.8 \u00b7 2026-12-21";
 console.log(`[H3 Studio] build ${H3_BUILD}`);
 
 /* Keep the studio overlay on the node's width. A stored width that is not
