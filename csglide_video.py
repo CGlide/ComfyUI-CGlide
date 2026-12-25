@@ -44,6 +44,7 @@ try:
         needs_preview_copy, pipe_format, probe_video, resolve_preset,
         CONTAINER_CHOICES, containers_for, resolve_container,
         write_ffmetadata, banner, PRESETS, DEFAULT_PRESET, QUALITY_LEVELS,
+        samples_for,
     )
 except ImportError:
     from csglide_video_presets import (
@@ -51,6 +52,7 @@ except ImportError:
         needs_preview_copy, pipe_format, probe_video, resolve_preset,
         CONTAINER_CHOICES, containers_for, resolve_container,
         write_ffmetadata, banner, PRESETS, DEFAULT_PRESET, QUALITY_LEVELS,
+        samples_for,
     )
 
 
@@ -263,12 +265,15 @@ def _free_space_mb(path):
         return None
 
 
-def _write_audio_pcm(audio, path):
+def _write_audio_pcm(audio, path, frames=0, fps=24.0):
     """Write ComfyUI AUDIO to raw 32-bit float PCM.
 
     ComfyUI AUDIO is {"waveform": tensor [B, C, T], "sample_rate": int}.
     Raw f32le keeps full precision and needs no WAV library -- ffmpeg is
     told the format on the command line.
+
+    Sound shorter than `frames` of picture is padded with silence, or
+    -shortest would cut the video's last frame(s) to match it.
 
     Returns (sample_rate, channels) or None.
     """
@@ -284,6 +289,12 @@ def _write_audio_pcm(audio, path):
         arr = arr[0]          # first item of batch -> [C, T]
     if arr.ndim == 1:
         arr = arr[None, :]
+
+    short = samples_for(frames, fps, sr) - int(arr.shape[-1])
+    if short > 0:
+        arr = np.pad(arr, ((0, 0), (0, short)))
+        print("[Glide Video] sound was %.1f ms shorter than the picture - padded "
+              "with silence so no frame is lost" % (short * 1000.0 / sr))
 
     channels = int(arr.shape[0])
     # ffmpeg wants interleaved samples: [C, T] -> [T, C]
@@ -624,7 +635,7 @@ class CSGlideVideo:
         if audio is not None:
             pcm_path = os.path.join(_temp_dir(), "glide_audio_%s.pcm" % uid)
             os.makedirs(os.path.dirname(pcm_path), exist_ok=True)
-            info = _write_audio_pcm(audio, pcm_path)
+            info = _write_audio_pcm(audio, pcm_path, len(images), fps)
             if info is None:
                 pcm_path = None
             else:

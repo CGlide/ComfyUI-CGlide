@@ -50,7 +50,7 @@ try:
     from .csglide_video_presets import (build_ffmpeg_cmd, needs_preview_copy,
                                         pipe_format, probe_video,
                                         resolve_container, resolve_preset,
-                                        write_ffmetadata)
+                                        samples_for, write_ffmetadata)
     from .csglide_video import _drain, _next_path
     from .csglide_join import JOIN_MARK, _load_audio, _resample
 except ImportError:
@@ -58,7 +58,7 @@ except ImportError:
     from csglide_video_presets import (build_ffmpeg_cmd, needs_preview_copy,
                                        pipe_format, probe_video,
                                        resolve_container, resolve_preset,
-                                       write_ffmetadata)
+                                       samples_for, write_ffmetadata)
     from csglide_video import _drain, _next_path
     from csglide_join import JOIN_MARK, _load_audio, _resample
 
@@ -403,6 +403,11 @@ def assemble(clips, preset, container="auto", fps=24.0, prefix="film/film",
         if wave is not None:
             pcm = os.path.join(tmp, "film.pcm")
             channels = int(wave.shape[0])
+            # per-clip rounding can leave the film a sample short of its
+            # picture, and -shortest would drop the last frame for it
+            short = samples_for(total, fps, rate) - int(wave.shape[-1])
+            if short > 0:
+                wave = torch.nn.functional.pad(wave, (0, short))
             with open(pcm, "wb") as f:
                 f.write(np.ascontiguousarray(wave.numpy().T.astype(np.float32)).tobytes())
         notes = [d for d in [_note(segs[-1]["path"])] if d]
