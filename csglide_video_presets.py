@@ -29,6 +29,8 @@ file. That single-pass shape is what avoids the silent-duplicate problem
 in encode-then-remux designs.
 """
 
+import math
+
 # Every external process this pack starts goes through csglide_run -- one
 # audited place, list-form argv, never a shell. See that module for the
 # guards. Dual import so the file still works when run outside ComfyUI.
@@ -616,6 +618,16 @@ def with_quality(args, encoder, level):
             except ValueError:
                 pass
     return out
+
+
+def samples_for(frames, fps, rate):
+    """Audio samples needed to cover this many frames, rounded UP.
+
+    The encode runs with -shortest, so sound even one sample shorter than the
+    picture costs the last video frame - and the next clip of a chain then
+    joins one frame out (Glide Join: correspondence off by -1, issue #51).
+    """
+    return int(math.ceil(int(frames) * float(rate) / float(fps) - 1e-6))
 
 
 def build_ffmpeg_cmd(preset, width, height, fps, out_path,
