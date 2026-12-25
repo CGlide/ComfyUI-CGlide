@@ -517,6 +517,18 @@ def _look_of(org, held):
     return held - held.mean(dims, keepdim=True) + look.mean(dims, keepdim=True)
 
 
+def _other_take(cont, side):
+    """Is this latent from a different take than the video being joined onto?
+
+    The two are looked up separately (the latent by the render's origin, the
+    video by its copy in input/). Adopting may add _1, _2 ... to the copy's
+    name, so that alone is not a different take.
+    """
+    video = os.path.splitext(os.path.basename(str(cont.get("file") or "")))[0]
+    take = os.path.splitext(os.path.basename(side))[0]
+    return re.fullmatch(re.escape(take) + r"(_\d+)?", video) is None
+
+
 def _find_latent_sidecar(cont):
     """The .h3latent Glide Video wrote beside the clip CONTINUE FROM holds.
 
@@ -2265,6 +2277,11 @@ class CSGlideCast:
                   "first sampler's LATENT into Glide Video. Falling back to the "
                   "guide." % cont["file"])
             return None
+        if _other_take(cont, side):
+            print("[H3 Studio] WARNING: latent hold reads %s but the clip is joined "
+                  "onto %s - these look like two different takes, so the framing can "
+                  "jump at the seam. Put the take you want back in CONTINUE FROM."
+                  % (os.path.basename(side), os.path.basename(cont["file"])))
         try:
             from safetensors.torch import load_file
             saved = load_file(side)
