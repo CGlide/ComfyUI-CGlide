@@ -567,14 +567,20 @@ def write_ffmetadata(path, fields):
     Metadata goes in via a file rather than -metadata on the command
     line because a ComfyUI workflow JSON is easily tens of kilobytes and
     Windows caps a command line at about 32k. This has no length limit.
+
+    Line endings are forced to a bare newline. In text mode Windows writes
+    CRLF, the backslash then escapes the CR instead of the newline, and
+    ffmpeg ends the value there: only the first line of the chain note
+    survived, so Glide Join's own line was lost and Assemble had to guess
+    the overlap (issue #51).
     """
     def esc(s):
-        s = str(s)
+        s = str(s).replace("\r\n", "\n")
         for ch in ("\\", "=", ";", "#"):
             s = s.replace(ch, "\\" + ch)
         return s.replace("\n", "\\\n")
 
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(";FFMETADATA1\n")
         for k, v in fields.items():
             if v:
