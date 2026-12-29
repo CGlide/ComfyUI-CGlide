@@ -1050,8 +1050,8 @@ def parse_h3_data(raw):
         "height": int(data.get("height") or 768),
         "length": int(data.get("length") or 124),
         "ref_image_size": "max" if data.get("ref_image_size") == "max" else "match",
-        # Multiplier for the refine pass's references ONLY. 1.0 = today's
-        # behaviour and nothing extra is encoded. See _refs.
+        # Multiplier for the refine pass's references ONLY. Read in an upscale
+        # pass; at 1.0, or in a draft, nothing extra is encoded. See _refs.
         "ref_refine_scale": max(1.0, min(4.0, float(data.get("ref_refine_scale") or 1.0))),
         # UPSCALE TO: the size width/height go out as in an upscale pass.
         # 0 = not set, and the old draft x refine multiplier is used instead.
@@ -2683,9 +2683,10 @@ class CSGlideCast:
         # latents under the first one: the references go into tokenize() as well
         # as into minimax_refs, so a conditioning holding blocks of one size and
         # tokens built from another is a mismatch waiting to surface inside the
-        # sampler. Costs one extra text encode, and only when asked for.
+        # sampler. Costs one extra text encode, so only in an upscale pass: a
+        # draft has no second sampler to use it.
         refine_cond = None
-        if refine_mul > 1.0 and any(s is not None for s in cfg["images"]):
+        if up and refine_mul > 1.0 and any(s is not None for s in cfg["images"]):
             print("[H3 Studio] refine references at %.2gx" % refine_mul)
             r_items, r_blocks = self._refs(cfg, vae, audio_vae, width, height,
                                            frame_count, scale_mul=refine_mul)

@@ -120,7 +120,8 @@ first-last-frame family.
 
 `overlap_frames`, `source_video` and `locked_audio` go to Glide Join, see below.
 `positive_refine` is for a second refine pass after a latent upscale (same
-prompt, no continuation anchor, bigger references if you set refine above 1×).
+prompt, no continuation anchor, bigger references if you set refine above 1× in
+upscale mode).
 Everything else you wire the way you would with the native H3 nodes.
 
 ### What's in the panel

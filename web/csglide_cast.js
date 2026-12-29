@@ -2947,7 +2947,7 @@ function buildUI(node) {
              capped: mul > 1 && base * mul > 1 + 1e-9, flat: base >= 1 - 1e-9 };
   }
   function paintRefRes() {
-    const mul = Number(st.ref_refine_scale) || 1;
+    const mul = upscaleOn() ? Number(st.ref_refine_scale) || 1 : 1;
     const files = st.slots.images.map((sl, n) => ({ n: n + 1, file: sl.file })).filter((x) => x.file);
     refRes.title = "";
     if (!files.length) { refRes.textContent = "refs: no images yet"; return; }
@@ -5057,11 +5057,14 @@ function buildUI(node) {
     bMatch.setAttribute("aria-pressed", String(st.ref_image_size === "match"));
     bMax.setAttribute("aria-pressed", String(st.ref_image_size === "max"));
     tog.classList.toggle("warn", st.ref_image_size === "max");
-    const refMul = Number(st.ref_refine_scale) || 1;
+    /* the refine multiplier only exists in upscale mode: a draft has no second pass */
+    const refUp = upscaleOn();
+    const refMul = refUp ? Number(st.ref_refine_scale) || 1 : 1;
     const refPreset = REFINE_PRESETS.includes(refMul);
     const refShowCustom = refineCustom || !refPreset;
     selRefine.value = refShowCustom ? "custom" : String(refMul);
-    inRefine.style.display = refShowCustom ? "" : "none";
+    selRefine.el.style.display = refUp ? "" : "none";
+    inRefine.style.display = refUp && refShowCustom ? "" : "none";
     if (document.activeElement !== inRefine) inRefine.value = refMul;
     inRefine.classList.toggle("on", refMul > 1);
     selRefine.el.classList.toggle("on", refMul > 1);
@@ -10827,7 +10830,7 @@ function buildUI(node) {
   /* In upscale mode the refine multiplier is one value for the whole project,
      like UPSCALE TO: a chain refined at different factors does not match
      across its seams, and per-clip values drift apart without anyone noticing.
-     Drafts keep it per clip. */
+     Drafts do not use it. */
   function refineToAll() {
     if (!upscaleOn()) return;
     node.properties.gcast_up_refine = st.ref_refine_scale;   /* re-used when the tick goes back on */
