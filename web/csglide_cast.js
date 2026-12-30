@@ -875,7 +875,7 @@ const CSS = `
 .gcast-idbanner .txt { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
   white-space:nowrap;
   font-family:"Bahnschrift","DIN Alternate","Oswald",Impact,ui-sans-serif,system-ui,sans-serif;
-  font-size:36px; font-weight:800; letter-spacing:.2em;
+  font-size:36px; font-weight:800; letter-spacing:.2em; text-transform:uppercase;
   /* all caps: trim the line box to the cap height, or the empty descender
      room pushes the letters above the bar's middle */
   line-height:1; text-box:trim-both cap alphabetic;
@@ -883,6 +883,14 @@ const CSS = `
   text-shadow:0 0 4px color-mix(in srgb, var(--h3-accent) 90%, transparent),
               0 0 14px color-mix(in srgb, var(--h3-accent) 55%, transparent),
               0 0 30px color-mix(in srgb, var(--h3-accent) 25%, transparent); }
+/* a project name too long for the bar: two copies, scrolling in a loop */
+.gcast-idbanner .txt.scroll { top:0; bottom:0; transform:translateX(-50%);
+  display:flex; align-items:center; overflow:hidden; text-box:normal;
+  -webkit-mask-image:linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+  mask-image:linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+.gcast-idbanner .txt.scroll span { flex:none; padding-right:80px;
+  text-box:trim-both cap alphabetic; animation:gcastIdScroll linear infinite; }
+@keyframes gcastIdScroll { to { transform:translateX(-100%); } }
 .gcast-modebar.upmode { border-left-color:#ffc233;
   background:linear-gradient(90deg, #3a2a10, #24190b 70%); }
 .gcast-modebar.upmode::after { display:none; }
@@ -916,9 +924,11 @@ const CSS = `
 .gcast-modebar.upmode.dermode { border-left-color:#59d36a;
   background:linear-gradient(90deg, #12301a, #0b1f10 70%); }
 .gcast-modebar.dermode > .gcast-upbanner { filter:hue-rotate(80deg) saturate(1.1); }
-/* the Length card's de-rope line, under a hairline */
-.gcast-dersep { height:1px; margin:7px 0 6px; background:var(--h3-line); opacity:.8; }
-.gcast-derrow { display:flex; align-items:center; gap:8px; min-height:20px; }
+/* the Length card's de-rope line, under a hairline. The hairline and the row
+   under it sit at the bottom of the card, and both cards' rows are the same
+   height, so the Canvas and Length hairlines line up. */
+.gcast-dersep { box-sizing:border-box; height:8px; margin:auto 0 6px; padding-top:7px; background:var(--h3-line) content-box; opacity:.8; }
+.gcast-derrow { display:flex; align-items:center; gap:8px; min-height:30px; }
 .gcast-label.der { color:#59d36a; white-space:nowrap; }
 .gcast-label.der.gcast-chk { display:inline-flex; align-items:center; gap:5px; cursor:pointer;
   margin:0; font-size:inherit; }
@@ -930,6 +940,7 @@ const CSS = `
 @keyframes gcastUpB { 0%, 50% { opacity:0; } 52% { opacity:.85; } 53% { opacity:.2; } 55%, 94% { opacity:1; }
   96% { opacity:.25; } 97% { opacity:.9; } 99%, 100% { opacity:0; } }
 @media (prefers-reduced-motion: reduce) {
+  .gcast-idbanner .txt.scroll span { animation:none; }
   .gcast-upbanner .stripes, .gcast-upbanner .tri { animation:none; }
   .gcast-upbanner .txt .a { animation:none; opacity:0; }
   .gcast-upbanner .txt .b { animation:none; opacity:1; } }
@@ -965,7 +976,7 @@ const CSS = `
 .gcast-label.up.gcast-chk { display:inline-flex; align-items:center; gap:5px; cursor:pointer;
   margin:0; font-size:inherit; }
 /* the canvas card's last line: MP readout left, UPSCALE TO right, one row */
-.gcast-cfoot { display:flex; align-items:center; gap:6px; min-height:24px; }
+.gcast-cfoot { display:flex; align-items:center; gap:6px; min-height:30px; }
 .gcast-cfoot .gcast-read:first-child { flex:1 1 auto; min-width:0; overflow:hidden;
   text-overflow:ellipsis; white-space:nowrap; }
 .gcast-cfoot input[type="number"] { width:52px; }
@@ -1723,9 +1734,11 @@ textarea.gcast-hl-ta.hlon::selection { background:#ffffff30; }
    and how to get to another one - so it sits a size up from the cards below
    rather than matching them. */
 .gcast-bar { display:flex; align-items:center; gap:7px; padding:2px 0 4px; }
-.gcast-bar .gcast-btn { padding:6px 12px; font-size:12px; }
+.gcast-bar .gcast-btn { padding:6px 12px; font-size:12px; flex:none; white-space:nowrap; }
 .gcast-bar .gcast-btn.shots.nav { padding:6px 7px; }
-/* Only the Project button keeps the violet; the clip steppers and the gear sit
+.gcast-btn.shots .pname { display:inline-block; max-width:110px; overflow:hidden;
+  text-overflow:ellipsis; vertical-align:middle; line-height:1.4; margin:-.2em 0; }
+/* Only the Project button is coloured; the clip steppers and the gear sit
    in plain grey (1.4.8). The gap keeps the gear from reading as a third
    stepper. */
 .gcast-btn.shots.nav.gear { margin-left:6px; padding:5px 7px;
@@ -1753,21 +1766,17 @@ textarea.gcast-hl-ta.hlon::selection { background:#ffffff30; }
 .gcast-btn.ghost { background:transparent; color:var(--h3-dim); }
 
 /* shots -------------------------------------------------------------
-   Violet on purpose: amber already means "something is wrong" in the
-   prompt check and the presentation strip, and blue/green are taken by
-   the two weight families. */
-.gcast-btn.shots { background:#2a2340; border-color:#584a78; color:#ffffff; }
-.gcast-btn.shots:hover { border-color:#a97bff; color:#ffffff; }
+   Outlined in the mode accent, like the REF / FL badge at the other end of
+   the bar. */
+.gcast-btn.shots { background:var(--h3-accent-dim); border-color:var(--h3-accent); color:var(--h3-accent); }
+.gcast-btn.shots:hover { background:color-mix(in srgb, var(--h3-accent) 28%, transparent); }
 /* all:unset on .gcast-btn leaves display:inline, so the glyph and the label
    need a flex box of their own to sit on one baseline. Left padding comes in
    2px to keep the button the same width it was. */
 .gcast-btn.shots { display:inline-flex; align-items:center; gap:6px; padding-left:8px; }
 .gcast-btn.shots .lbl { line-height:1; }
-/* A step brighter than the label: this is the one button in the bar that opens
-   a whole film rather than acting on the clip on screen. */
-.gcast-btn.shots .ico { color:#d3b8ff; flex:0 0 auto; pointer-events:none; transition:.13s; }
-.gcast-btn.shots:hover .ico { color:#efe6ff; }
-/* Clip stepper. Sits hard against the Project button and shares its violet so
+.gcast-btn.shots .ico { color:var(--h3-accent); flex:0 0 auto; pointer-events:none; transition:.13s; }
+/* Clip stepper. Sits hard against the Project button so
    the three read as one control: which clip, and one step either way. Square
    and narrow on purpose - a triangle needs no label, and anything wider starts
    competing with Project for the eye. */
@@ -1775,7 +1784,7 @@ textarea.gcast-hl-ta.hlon::selection { background:#ffffff30; }
 .gcast-btn.shots.nav { padding:4px 5px; gap:0;
   background:var(--h3-raise); border-color:var(--h3-line); }
 .gcast-btn.shots.nav .ico { color:#9a9a9a; }
-.gcast-btn.shots.nav:hover { border-color:#6b6b6b; }
+.gcast-btn.shots.nav:hover { background:var(--h3-raise); border-color:#6b6b6b; }
 .gcast-btn.shots.nav:hover .ico { color:#e2e2e2; }
 /* Dim, not hidden, and not wrapping: at 1/3 the left triangle has to say there
    is nothing to its left. A wrap would land you on the last clip with nothing
@@ -2757,8 +2766,40 @@ function buildUI(node) {
     + triSvg + '</div>';
   const idBanner = el("div", "gcast-idbanner");
   idBanner.innerHTML = '<div class="stripes"></div><div class="dots"></div>'
-    + '<div class="hl t"></div><div class="hl b"></div><div class="txt">H3 STUDIO</div>';
+    + '<div class="hl t"></div><div class="hl b"></div><div class="txt"></div>';
   modeBar.append(idBanner, upBanner, seg, need);
+  /* The project's name takes the place of the wordmark. It shrinks a little to
+     fit between the mode switch and the model hint; longer than that, it
+     scrolls. */
+  const idTxt = idBanner.querySelector(".txt");
+  let idSig = "";
+  function paintIdBanner() {
+    const name = String(node.properties?.gcast_project?.name || "").trim();
+    const mid = modeBar.clientWidth / 2;
+    const room = Math.max(0, 2 * Math.min(mid - seg.offsetLeft - seg.offsetWidth,
+                                          need.offsetLeft - mid) - 32);
+    /* every edit comes through here: repainting would restart the scroll */
+    const sig = name + "|" + room;
+    if (sig === idSig) return;
+    idSig = sig;
+    idTxt.className = "txt";
+    idTxt.style.cssText = "";
+    idTxt.textContent = name || "H3 STUDIO";
+    if (!name || !mid || idTxt.offsetWidth <= room) return;
+    const px = Math.floor(36 * room / idTxt.offsetWidth);
+    idTxt.style.fontSize = Math.max(24, px) + "px";
+    if (px >= 24) return;
+    idTxt.classList.add("scroll");
+    idTxt.style.width = room + "px";
+    const copies = [el("span", null, name), el("span", null, name)];
+    idTxt.replaceChildren(...copies);
+    copies.forEach((c) => { c.style.animationDuration = c.offsetWidth / 45 + "s"; });
+  }
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(paintIdBanner);
+    ro.observe(modeBar);
+    ro.observe(need);
+  }
 
   /* ---- settings ---- */
   const row = el("div", "gcast-row");
@@ -6483,9 +6524,8 @@ function buildUI(node) {
 
   function paintShotsBtn() {
     const p = proj();
-    bShotsLbl.textContent = p.shots.length
-      ? `Project ${p.idx >= 0 ? p.idx + 1 : "-"}/${p.shots.length}`
-      : "Project";
+    bShotsLbl.replaceChildren(el("span", "pname", String(p.name || "").trim() || "Project"));
+    if (p.shots.length) bShotsLbl.append(` ${p.idx >= 0 ? p.idx + 1 : "-"}/${p.shots.length}`);
     /* Always on screen, dimmed when there is nowhere to go. They were hidden
        below two clips at first, which made "where are my arrows" and "this
        file did not load" look identical - not worth the tidiness. */
@@ -6503,6 +6543,7 @@ function buildUI(node) {
     bPack.title = many ? "Pack the whole project with its media into one zip" + alt
                        : "Pack this clip with its media into one file";
     bLoad.title = "Open a clip or a project \u2014 either file works";
+    paintIdBanner();
     paintTimeline();
   }
 
@@ -9829,9 +9870,11 @@ function buildUI(node) {
     head.append(el("div", "gcast-shots-title", "Project"));
     const nm = el("input");
     nm.type = "text";
-    nm.placeholder = "Project name";
+    nm.placeholder = "Project name = its folder in ComfyUI's output";
+    nm.title = "The renders of this project are saved in a folder with this name, "
+      + "in ComfyUI's output folder";
     nm.value = p.name || "";
-    nm.oninput = () => { p.name = nm.value; commit(); };
+    nm.oninput = () => { p.name = nm.value; commit(); paintPresetName(); };
     nm.onkeydown = (e) => e.stopPropagation();
     head.append(nm);
     head.append(el("div", "gcast-shots-file",
