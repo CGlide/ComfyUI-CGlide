@@ -16,6 +16,14 @@ Wiring, in the upscale workflow:
 The last line is what makes the next link work: it saves the refined tail
 beside each upscaled render, and this node reads it on the following clip.
 No source (the first clip, or a cut) and it passes the latent through.
+
+A sampler that builds its own noise mask (MMH3 Ultimate Upscale) drops the one
+set here. For those, run the refine conditioning through this node too: the held
+tail goes along as a frozen keyframe, which survives. A second hold on that
+sampler's output then puts the exact frames back:
+
+    Glide Upscale Hold (latent + conditioning) -> MMH3 Ultimate Upscale
+    MMH3 Ultimate Upscale -> Glide Upscale Hold -> VAE Decode / Glide Video
 """
 
 import os
@@ -23,6 +31,7 @@ import os
 import torch
 
 import comfy.nested_tensor
+import node_helpers
 
 try:
     from .csglide_paths import PathRefused, safe_path
@@ -64,20 +73,27 @@ class CSGlideUpscaleHold:
                     "tooltip": "H3 Studio's overlap_frames - how much of the clip "
                                "before this one re-renders here."}),
             },
+            "optional": {
+                "conditioning": ("CONDITIONING", {
+                    "tooltip": "Only for a sampler that ignores the latent's noise "
+                               "mask, like MMH3 Ultimate Upscale: H3 Studio's "
+                               "positive_refine. The held frames are added to it "
+                               "as a keyframe."}),
+            },
         }
 
-    RETURN_TYPES = ("LATENT",)
-    RETURN_NAMES = ("latent",)
+    RETURN_TYPES = ("LATENT", "CONDITIONING")
+    RETURN_NAMES = ("latent", "conditioning")
     FUNCTION = "hold"
     CATEGORY = "CGlide"
     DESCRIPTION = ("Pin the head of an upscaled clip to the refined tail of the clip "
                    "before it, so a chain refined clip by clip joins without a "
                    "texture jump.")
 
-    def hold(self, latent, source_video, overlap_frames):
+    def hold(self, latent, source_video, overlap_frames, conditioning=None):
         ov = int(overlap_frames or 0)
         if not (source_video or "").strip() or ov <= 0:
-            return (latent,)
+            return (latent, conditioning)
         # The sidecar sits next to the previous render, so the render's path is
         # confined first (output/ or temp/, input/ for a copied clip), then the
         # sidecar's own resolved path - a symlinked .h3latent can't lead out.
@@ -87,13 +103,13 @@ class CSGlideUpscaleHold:
         except PathRefused as e:
             raise PathRefused("Glide Upscale Hold: %s" % e)
         if not src:
-            return (latent,)
+            return (latent, conditioning)
         if not side:
             print("[Glide Upscale Hold] no refined tail beside %s - wire the refine "
                   "sampler's output into Glide Video's latent (save_latent = tail) "
                   "so the next clip can hold it. Passing through."
                   % os.path.basename(src))
-            return (latent,)
+            return (latent, conditioning)
 
         samples = latent.get("samples")
         if hasattr(samples, "unbind"):
@@ -106,7 +122,7 @@ class CSGlideUpscaleHold:
         audio = parts[1] if len(parts) > 1 else None
         if video.dim() != 5:
             print("[Glide Upscale Hold] not an H3 video latent - passing through")
-            return (latent,)
+            return (latent, conditioning)
 
         from safetensors.torch import load_file
         try:
@@ -114,25 +130,25 @@ class CSGlideUpscaleHold:
         except Exception as e:
             print("[Glide Upscale Hold] could not read %s (%s) - passing through"
                   % (os.path.basename(side), e))
-            return (latent,)
+            return (latent, conditioning)
         if prev is None or prev.dim() != 5:
             print("[Glide Upscale Hold] %s holds no video latent - passing through"
                   % os.path.basename(side))
-            return (latent,)
+            return (latent, conditioning)
         if tuple(prev.shape[1:2]) + tuple(prev.shape[3:]) != \
                 tuple(video.shape[1:2]) + tuple(video.shape[3:]):
             print("[Glide Upscale Hold] size mismatch: previous tail is %dx%d latent, "
                   "this clip is %dx%d - was the previous clip upscaled with the same "
                   "settings? Passing through."
                   % (prev.shape[4], prev.shape[3], video.shape[4], video.shape[3]))
-            return (latent,)
+            return (latent, conditioning)
 
         n = _snap(ov)
         k = _latent_t(n)
         if k > prev.shape[2] or k >= video.shape[2]:
             print("[Glide Upscale Hold] %d latent frames do not fit (previous %d, this "
                   "clip %d) - passing through" % (k, prev.shape[2], video.shape[2]))
-            return (latent,)
+            return (latent, conditioning)
 
         new_video = video.clone()
         new_video[:, :, :k] = prev[:, :, -k:].to(device=video.device, dtype=video.dtype) \
@@ -154,7 +170,13 @@ class CSGlideUpscaleHold:
             out["noise_mask"] = v_mask
         print("[Glide Upscale Hold] held %d latent frames (%d pictures) from %s"
               % (k, n, os.path.basename(side)))
-        return (out,)
+        if conditioning is not None:
+            keyframes = list(conditioning[0][1].get("minimax_keyframes", []))
+            keyframes.append({"resolved_frame_index": 0,
+                              "latent": new_video[:, :, :k].clone()})
+            conditioning = node_helpers.conditioning_set_values(
+                conditioning, {"minimax_keyframes": keyframes})
+        return (out, conditioning)
 
 
 NODE_CLASS_MAPPINGS = {"CSGlideUpscaleHoldCS": CSGlideUpscaleHold}
